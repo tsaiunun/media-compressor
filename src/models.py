@@ -30,6 +30,9 @@ class Settings:
     video_codec: str = "h264_nvenc"
     container: str = "keep"  # "keep" / "mp4" / "mov" / "mkv"
     quality: str = "balanced"  # key into QUALITY_PRESETS
+    mode: str = "crf"  # "crf" / "bitrate" / "percent"
+    target_bitrate: int = 8  # Mbps (bitrate mode)
+    target_percent: int = 50  # % of original (percent mode)
     image_out: str = "keep"  # "keep" / "png" / "jpg"
     image_quality: int = 85
     video_workers: int = 3

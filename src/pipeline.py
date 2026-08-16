@@ -47,6 +47,7 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             raise RuntimeError("ffmpeg not found")
         probe_info = probe(item.path)
         audio_codec = probe_info.get("audio_codec")
+        orig_bitrate = probe_info.get("video_bitrate")  # bits/s or None
 
         codec_key = settings.video_codec.replace("_nvenc", "")
         crf = QUALITY_PRESETS[settings.quality].get(
@@ -56,8 +57,23 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         tmp_path = item.path.parent / (
             item.path.stem + "_tmp" + (new_ext or item.path.suffix))
 
+        # Determine mode + target bitrate
+        mode = settings.mode
+        target_bitrate_k = None
+        if mode == "bitrate":
+            target_bitrate_k = settings.target_bitrate * 1000  # Mbps -> kbps
+        elif mode == "percent":
+            if orig_bitrate is None:
+                # Can't compute percent without original bitrate; fall back to CRF
+                mode = "crf"
+            else:
+                target_bitrate_k = int(orig_bitrate / 1000 * settings.target_percent / 100)
+                if target_bitrate_k < 100:
+                    target_bitrate_k = 100  # floor 100 kbps
+
         compress_video(item.path, tmp_path, ffmpeg_path, settings.video_codec,
-                       settings.container, crf, audio_codec)
+                       settings.container, crf, audio_codec,
+                       mode=mode, target_bitrate_k=target_bitrate_k)
         if settings.backup:
             backup_file(item.path)
         replace_inplace(tmp_path, item.path, new_ext)

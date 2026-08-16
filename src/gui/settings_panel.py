@@ -63,6 +63,7 @@ class SettingsPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
+        # --- Video ---
         self.video_codec_combo = QComboBox()
         for label, value in VIDEO_CODECS:
             self.video_codec_combo.addItem(label, value)
@@ -78,6 +79,27 @@ class SettingsPanel(QWidget):
             self.quality_combo.addItem(label, value)
         self.quality_combo.setCurrentIndex(1)  # "Balanced"
 
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Quality (CRF)", "crf")
+        self.mode_combo.addItem("Target bitrate", "bitrate")
+        self.mode_combo.addItem("Percent of original", "percent")
+        self.mode_combo.setCurrentIndex(0)
+
+        self.target_bitrate_spin = QSpinBox()
+        self.target_bitrate_spin.setRange(1, 100)
+        self.target_bitrate_spin.setValue(8)
+        self.target_bitrate_spin.setSuffix(" Mbps")
+        self.target_bitrate_spin.setVisible(False)
+
+        self.target_percent_spin = QSpinBox()
+        self.target_percent_spin.setRange(5, 100)
+        self.target_percent_spin.setValue(50)
+        self.target_percent_spin.setSuffix(" %")
+        self.target_percent_spin.setVisible(False)
+
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+
+        # --- Image ---
         self.image_out_combo = QComboBox()
         for label, value in IMAGE_OUTPUTS:
             self.image_out_combo.addItem(label, value)
@@ -96,6 +118,7 @@ class SettingsPanel(QWidget):
             lambda v: self.image_quality_label.setText(str(v))
         )
 
+        # --- Workers / options ---
         self.video_workers_spin = QSpinBox()
         self.video_workers_spin.setRange(1, 8)
         self.video_workers_spin.setValue(3)
@@ -110,11 +133,15 @@ class SettingsPanel(QWidget):
         self.recursive_check = QCheckBox("Scan subdirectories")
         self.recursive_check.setChecked(True)
 
+        # --- Layout ---
         form = QFormLayout(self)
         form.addRow(_section_header("Video"))
         form.addRow("Video codec", self.video_codec_combo)
         form.addRow("Container", self.container_combo)
+        form.addRow("Mode", self.mode_combo)
         form.addRow("Quality preset", self.quality_combo)
+        form.addRow("Target bitrate", self.target_bitrate_spin)
+        form.addRow("Percent of original", self.target_percent_spin)
         form.addRow(_section_header("Image"))
         form.addRow("Image output", self.image_out_combo)
         form.addRow("Image quality", slider_row)
@@ -123,11 +150,23 @@ class SettingsPanel(QWidget):
         form.addRow(self.backup_check)
         form.addRow(self.recursive_check)
 
+        # Initial visibility state
+        self._on_mode_changed(0)
+
+    def _on_mode_changed(self, index: int) -> None:
+        mode = self.mode_combo.currentData()
+        self.quality_combo.setEnabled(mode == "crf")
+        self.target_bitrate_spin.setVisible(mode == "bitrate")
+        self.target_percent_spin.setVisible(mode == "percent")
+
     def get_settings(self) -> Settings:
         return Settings(
             video_codec=self.video_codec_combo.currentData(),
             container=self.container_combo.currentData(),
             quality=self.quality_combo.currentData(),
+            mode=self.mode_combo.currentData(),
+            target_bitrate=self.target_bitrate_spin.value(),
+            target_percent=self.target_percent_spin.value(),
             image_out=self.image_out_combo.currentData(),
             image_quality=self.image_quality_slider.value(),
             video_workers=self.video_workers_spin.value(),
