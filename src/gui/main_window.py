@@ -109,12 +109,13 @@ class _TestThread(QThread):
     done_signal = Signal()
 
     def __init__(self, src: Path, output_dir: Path, kind: str,
-                 codec: str, log_cb, parent=None):
+                 codec: str, strength: int, log_cb, parent=None):
         super().__init__(parent)
         self._src = src
         self._output_dir = output_dir
         self._kind = kind
         self._codec = codec
+        self._strength = strength
         self._log_cb = log_cb
 
     def run(self) -> None:
@@ -126,7 +127,7 @@ class _TestThread(QThread):
             if self._kind == "video":
                 test_video(self._src, self._output_dir, self._codec, _log)
             else:
-                test_image(self._src, self._output_dir, _log)
+                test_image(self._src, self._output_dir, self._strength, _log)
         except Exception as e:
             _log(f"ERROR: {e}")
         finally:
@@ -142,6 +143,7 @@ class MainWindow(QMainWindow):
         self.resize(900, 640)
         self._root = root or Path.cwd()
         self._worker: _WorkerThread | None = None
+        self._test_worker: _TestThread | None = None
 
         central = QFrame()
         self.setCentralWidget(central)
@@ -326,10 +328,16 @@ class MainWindow(QMainWindow):
 
         if target.kind == "video":
             codec = self.settings_panel.video_codec_combo.currentData()
-            t = _TestThread(target.path, output_dir, "video", codec,
-                            self.log_view.append_log, self)
+            self._test_worker = _TestThread(target.path, output_dir, "video",
+                                            codec, 0, self.log_view.append_log, self)
         else:
-            t = _TestThread(target.path, output_dir, "image", "",
-                            self.log_view.append_log, self)
-        t.done_signal.connect(lambda: self.test_button.setEnabled(True))
-        t.start()
+            # Pass the current PNG lossy strength so the test covers it.
+            strength = self.settings_panel.png_lossy_strength_spin.value()
+            self._test_worker = _TestThread(target.path, output_dir, "image", "",
+                                            strength, self.log_view.append_log, self)
+        self._test_worker.done_signal.connect(self._on_test_done)
+        self._test_worker.start()
+
+    def _on_test_done(self) -> None:
+        self.test_button.setEnabled(True)
+        self._test_worker = None

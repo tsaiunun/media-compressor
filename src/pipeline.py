@@ -161,7 +161,8 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             item.path.stem + "_tmp" + (new_ext or item.path.suffix))
 
         compress_image(item.path, tmp_path, out_format, settings.image_quality,
-                       remove_metadata=settings.remove_metadata)
+                       remove_metadata=settings.remove_metadata,
+                       png_lossy=settings.png_lossy)
 
         # skip_larger check
         new_size = tmp_path.stat().st_size

@@ -34,7 +34,8 @@ class Settings:
     target_bitrate: int = 8  # Mbps (bitrate mode)
     target_percent: int = 50  # % of original (percent mode)
     image_out: str = "keep"  # "keep" / "png" / "jpg"
-    image_quality: int = 85
+    image_quality: int = 95
+    png_lossy: int = 0  # 0 = lossless; 1-9 = quantize (lossy)
     video_workers: int = 3
     image_workers: int = 16
     backup: bool = True

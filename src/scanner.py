@@ -7,6 +7,8 @@ from pathlib import Path
 from src.models import VIDEO_EXTS, IMAGE_EXTS, FileItem
 
 _BACKUP_DIR = "__backup__"
+_TEST_DIR = "__test_output__"
+_SKIP_DIRS = {_BACKUP_DIR, _TEST_DIR}
 
 
 def _classify(suffix: str) -> str:
@@ -39,7 +41,7 @@ def scan_folder(root: Path, recursive: bool = True) -> list[FileItem]:
     else:
         for dirpath, dirnames, filenames in os.walk(root):
             # Prune backup dirs in-place so os.walk won't descend into them.
-            dirnames[:] = [d for d in dirnames if d != _BACKUP_DIR]
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
             for name in filenames:
                 if name.startswith("."):
                     continue

@@ -86,8 +86,12 @@ def test_video(src: Path, output_dir: Path, codec: str, log_cb) -> None:
     log_cb(f"Output dir: {output_dir}")
 
 
-def test_image(src: Path, output_dir: Path, log_cb) -> None:
-    """Compress an image at multiple quality levels; log sizes."""
+def test_image(src: Path, output_dir: Path, strength: int, log_cb) -> None:
+    """Compress an image at multiple quality levels; log sizes.
+
+    JPEG levels are always shown. If the source is a PNG, also test the
+    lossy PNG (quantized) compression at the requested strength.
+    """
     orig_size = src.stat().st_size
     log_cb(f"Original: {src.name} = {_fmt_size(orig_size)}")
     log_cb("-" * 50)
@@ -103,6 +107,23 @@ def test_image(src: Path, output_dir: Path, log_cb) -> None:
             log_cb(f"  {label:<22} {_fmt_size(new_size):>10}  ({sign}{pct:.1f}%)")
         except Exception as e:
             log_cb(f"  {label}: ERROR ({e})")
+
+    # Lossy PNG (quantized) — only meaningful for PNG sources.
+    # Test a range of strengths so the user can compare size vs quality.
+    if src.suffix.lower() == ".png":
+        log_cb("-" * 50)
+        log_cb("PNG lossy (quantized) — 各強度比較:")
+        for s in (1, 3, 5, 7, 9):
+            out = output_dir / f"test_png_lossy_s{s}.png"
+            try:
+                compress_image(src, out, "png", 90, png_lossy=s)
+                new_size = out.stat().st_size
+                delta = new_size - orig_size
+                pct = (delta / orig_size * 100) if orig_size else 0
+                sign = "+" if delta > 0 else ""
+                log_cb(f"  strength {s:<15} {_fmt_size(new_size):>10}  ({sign}{pct:.1f}%)")
+            except Exception as e:
+                log_cb(f"  strength {s}: ERROR ({e})")
 
     log_cb("-" * 50)
     log_cb(f"Output dir: {output_dir}")

@@ -65,14 +65,47 @@ def _pnginfo_from(img: PIL.Image.Image) -> "PIL.PngImagePlugin.PngInfo":
     return pnginfo
 
 
+# PNG lossy strength -> palette size (fewer colors = more compression).
+# strength 1 = mildest (256 colors, near-lossless), 9 = strongest (16 colors).
+_PNG_LOSSY_COLORS = {
+    1: 256, 2: 192, 3: 128, 4: 96, 5: 64, 6: 48, 7: 32, 8: 24, 9: 16,
+}
+
+
+def _quantize_png(img: PIL.Image.Image, strength: int) -> PIL.Image.Image:
+    """Reduce a PNG to a palette (lossy) using PIL's quantizer.
+
+    Handles alpha by quantizing RGB onto a white background and keeping the
+    alpha channel, or simply quantizing the RGB image. Returns a "P" (palette)
+    mode image which compresses much smaller than full-color RGB PNG.
+    """
+    colors = _PNG_LOSSY_COLORS.get(strength, 64)
+    # Ensure we have a mode quantize() can handle.
+    if img.mode == "P":
+        img = img.convert("RGBA")
+    if img.mode in ("RGBA", "LA"):
+        # Quantize the RGB part; keep alpha as a separate mask.
+        rgb = img.convert("RGB")
+        pal = rgb.quantize(colors=colors, method=PIL.Image.Quantize.MEDIANCUT)
+        # Re-attach alpha so transparency survives.
+        pal = pal.convert("RGBA")
+        pal.putalpha(img.getchannel("A"))
+        return pal
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    return img.quantize(colors=colors, method=PIL.Image.Quantize.MEDIANCUT)
+
+
 def compress_image(src: Path, dst: Path, out_format: str, quality: int,
-                   remove_metadata: bool = False) -> None:
+                   remove_metadata: bool = False, png_lossy: int = 0) -> None:
     """Compress ``src`` into ``dst``.
 
     - out_format: "keep" (use src extension), "png", "jpg", "webp"
     - quality: 1-100, only meaningful for JPEG/WEBP
     - remove_metadata: strip embedded metadata (PNG tEXt chunks etc.);
       when False, existing PNG tEXt is preserved
+    - png_lossy: 0 = off (lossless PNG); 1-9 = quantize to a palette
+      (lossy). Higher strength = fewer colors = smaller file.
     """
     fmt = _target_format(Path(src), out_format)
     with PIL.Image.open(src) as img:
@@ -80,10 +113,14 @@ def compress_image(src: Path, dst: Path, out_format: str, quality: int,
             img = _to_rgb(img)
             img.save(dst, "JPEG", quality=quality, optimize=True)
         elif fmt == "PNG":
-            if remove_metadata:
-                img = _strip_metadata(img)
+            if png_lossy and png_lossy > 0:
+                img = _quantize_png(img, png_lossy)
+                if remove_metadata:
+                    img = _strip_metadata(img)
                 img.save(dst, "PNG", optimize=True)
             else:
+                if remove_metadata:
+                    img = _strip_metadata(img)
                 # Pillow does not carry tEXt chunks over automatically —
                 # rebuild and pass them explicitly to preserve metadata.
                 img.save(dst, "PNG", optimize=True,

@@ -30,7 +30,7 @@ def test_defaults(panel):
     assert s.container == "keep"
     assert s.quality == "balanced"
     assert s.image_out == "keep"
-    assert s.image_quality == 85
+    assert s.image_quality == 95
     assert s.video_workers == 3
     assert s.image_workers == 16
     assert s.backup is True

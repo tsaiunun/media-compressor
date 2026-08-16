@@ -108,8 +108,8 @@ class SettingsPanel(QWidget):
 
         self.image_quality_slider = QSlider(Qt.Horizontal)
         self.image_quality_slider.setRange(1, 100)
-        self.image_quality_slider.setValue(85)
-        self.image_quality_label = QLabel("85")
+        self.image_quality_slider.setValue(95)
+        self.image_quality_label = QLabel("95")
         slider_row = QWidget()
         slider_layout = QHBoxLayout(slider_row)
         slider_layout.setContentsMargins(0, 0, 0, 0)
@@ -117,6 +117,16 @@ class SettingsPanel(QWidget):
         slider_layout.addWidget(self.image_quality_label)
         self.image_quality_slider.valueChanged.connect(
             lambda v: self.image_quality_label.setText(str(v))
+        )
+
+        # PNG lossy strength: 0 = lossless, 1-9 = quantize (lossy).
+        self.png_lossy_strength_spin = QSpinBox()
+        self.png_lossy_strength_spin.setRange(0, 9)
+        self.png_lossy_strength_spin.setValue(0)
+        self.png_lossy_strength_spin.setSuffix("  (0=off)")
+        self.png_lossy_strength_spin.setToolTip(
+            "0 = lossless PNG. 1-9 = lossy (quantize to fewer colors); "
+            "higher = smaller file but more color banding."
         )
 
         # --- Workers / options ---
@@ -166,6 +176,7 @@ class SettingsPanel(QWidget):
         form.addRow(_section_header("Image"))
         form.addRow("Image output", self.image_out_combo)
         form.addRow("Image quality", slider_row)
+        form.addRow("PNG lossy strength", self.png_lossy_strength_spin)
         form.addRow("Video workers", self.video_workers_spin)
         form.addRow("Image workers", self.image_workers_spin)
         form.addRow(self.backup_check)
@@ -196,6 +207,7 @@ class SettingsPanel(QWidget):
             target_percent=self.target_percent_spin.value(),
             image_out=self.image_out_combo.currentData(),
             image_quality=self.image_quality_slider.value(),
+            png_lossy=self.png_lossy_strength_spin.value(),
             video_workers=self.video_workers_spin.value(),
             image_workers=self.image_workers_spin.value(),
             backup=self.backup_check.isChecked(),

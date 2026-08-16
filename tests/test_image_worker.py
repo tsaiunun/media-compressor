@@ -123,3 +123,29 @@ def test_keep_metadata_default(tmp_path: Path):
 
     with PIL.Image.open(dst) as d:
         assert d.info.get("artist") == "TESTARTIST"
+
+
+def test_png_lossy_smaller(tmp_path: Path):
+    """A lossy (quantized) PNG should be smaller than the lossless source
+    for a colorful image, and still be a valid PNG."""
+    import random
+    src = tmp_path / "src.png"
+    dst = tmp_path / "dst.png"
+    # Colorful noise image: many colors, compresses poorly as lossless PNG.
+    random.seed(42)
+    img = PIL.Image.new("RGB", (120, 120))
+    img.putdata([(random.randrange(256), random.randrange(256),
+                 random.randrange(256)) for _ in range(120 * 120)])
+    img.save(src, "PNG")
+
+    # Lossless baseline
+    base = tmp_path / "base.png"
+    compress_image(src, base, "png", 90)
+    # Lossy strength 9 (fewest colors)
+    compress_image(src, dst, "png", 90, png_lossy=9)
+
+    assert dst.exists()
+    with PIL.Image.open(dst) as d:
+        assert d.format == "PNG"
+    # Strong quantization should shrink the file.
+    assert dst.stat().st_size < base.stat().st_size
