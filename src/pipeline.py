@@ -1,0 +1,106 @@
+"""Pipeline: parallel video/image compression orchestration."""
+from __future__ import annotations
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Callable
+
+from .backup import backup_file
+from .ffmpeg_util import find_ffmpeg, probe
+from .image_worker import compress_image
+from .models import FileItem, QUALITY_PRESETS, Settings
+from .replace import replace_inplace
+from .video_worker import compress_video
+
+# Default CRF for CPU encoders not covered by QUALITY_PRESETS.
+_DEFAULT_CRF = {"libx264": 23, "libx265": 24, "libsvtav1": 30}
+
+
+def run_pipeline(items: list[FileItem], settings: Settings,
+                 progress_cb: Callable, log_cb: Callable,
+                 root: Path) -> dict:
+    """Compress all items in parallel; return success/failure summary."""
+    video_items = [i for i in items if i.kind == "video"]
+    image_items = [i for i in items if i.kind == "image"]
+    total = len(items)
+
+    lock = threading.Lock()
+    state = {"done": 0}
+
+    def _tick() -> None:
+        with lock:
+            state["done"] += 1
+            progress_cb(state["done"], total)
+
+    def _process_video(item: FileItem) -> None:
+        item.status = "processing"
+        ffmpeg_path = find_ffmpeg()
+        if ffmpeg_path is None:
+            raise RuntimeError("ffmpeg not found")
+        probe_info = probe(item.path)
+        audio_codec = probe_info.get("audio_codec")
+
+        codec_key = settings.video_codec.replace("_nvenc", "")
+        crf = QUALITY_PRESETS[settings.quality].get(
+            codec_key, _DEFAULT_CRF.get(settings.video_codec, 23))
+
+        new_ext = None if settings.container == "keep" else "." + settings.container
+        tmp_path = item.path.parent / (
+            item.path.stem + "_tmp" + (new_ext or item.path.suffix))
+
+        compress_video(item.path, tmp_path, ffmpeg_path, settings.video_codec,
+                       settings.container, crf, audio_codec)
+        if settings.backup:
+            backup_file(item.path, root)
+        replace_inplace(tmp_path, item.path, new_ext)
+
+        item.status = "done"
+        log_cb(f"OK: {item.path.name}")
+        _tick()
+
+    def _process_image(item: FileItem) -> None:
+        item.status = "processing"
+        out_format = "keep" if settings.image_out == "keep" else settings.image_out
+        if settings.image_out == "keep":
+            new_ext = None
+        elif settings.image_out == "png":
+            new_ext = ".png"
+        elif settings.image_out == "jpg":
+            new_ext = ".jpg"
+        else:
+            new_ext = None
+
+        tmp_path = item.path.parent / (
+            item.path.stem + "_tmp" + (new_ext or item.path.suffix))
+
+        compress_image(item.path, tmp_path, out_format, settings.image_quality)
+        if settings.backup:
+            backup_file(item.path, root)
+        replace_inplace(tmp_path, item.path, new_ext)
+
+        item.status = "done"
+        log_cb(f"OK: {item.path.name}")
+        _tick()
+
+    def _safe(fn, item: FileItem) -> None:
+        try:
+            fn(item)
+        except Exception as e:
+            item.status = "failed"
+            log_cb(f"FAIL: {item.path.name} — {e}")
+            _tick()
+
+    with ThreadPoolExecutor(max_workers=settings.video_workers) as vp, \
+            ThreadPoolExecutor(max_workers=settings.image_workers) as ip:
+        vfutures = [vp.submit(_safe, _process_video, i) for i in video_items]
+        ifutures = [ip.submit(_safe, _process_image, i) for i in image_items]
+        for f in vfutures + ifutures:
+            f.result()
+
+    failed_items = [i for i in items if i.status == "failed"]
+    return {
+        "success": total - len(failed_items),
+        "failed": len(failed_items),
+        "failed_files": [str(i.path) for i in failed_items],
+    }

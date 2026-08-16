@@ -1,0 +1,130 @@
+"""Tests for src.pipeline.run_pipeline."""
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from src.models import FileItem, Settings
+from src.pipeline import run_pipeline
+
+
+def _make_items(tmp_path: Path) -> list[FileItem]:
+    """Create 2 video + 2 image items on disk."""
+    items = []
+    for name, kind in [("a.mp4", "video"), ("b.mp4", "video"),
+                       ("c.png", "image"), ("d.png", "image")]:
+        p = tmp_path / name
+        p.write_bytes(b"x")
+        items.append(FileItem(path=p, kind=kind, size=1))
+    return items
+
+
+def _settings(**kw) -> Settings:
+    base = dict(video_codec="h264", container="keep", quality="balanced",
+                image_out="keep", image_quality=85,
+                video_workers=2, image_workers=2, backup=False, recursive=True)
+    base.update(kw)
+    return Settings(**base)
+
+
+def _mocks(tmp_path: Path, **mock_kw) -> dict:
+    """Build the mock dict used to patch src.pipeline."""
+    m = dict(
+        find_ffmpeg=MagicMock(return_value="/usr/bin/ffmpeg"),
+        probe=MagicMock(return_value={"audio_codec": "aac", "video_codec": "h264"}),
+        compress_video=MagicMock(),
+        compress_image=MagicMock(),
+        backup_file=MagicMock(return_value=tmp_path / "backup" / "x.bak"),
+        replace_inplace=MagicMock(side_effect=lambda tmp, dest, new_ext=None: dest),
+    )
+    m.update(mock_kw)
+    return m
+
+
+def test_all_success(tmp_path):
+    items = _make_items(tmp_path)
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(),
+                              progress_cb=MagicMock(), log_cb=MagicMock(),
+                              root=tmp_path)
+    assert result["success"] == 4
+    assert result["failed"] == 0
+    assert result["failed_files"] == []
+    assert all(i.status == "done" for i in items)
+
+
+def test_single_failure(tmp_path):
+    v_ok = tmp_path / "ok.mp4"; v_ok.write_bytes(b"x")
+    v_bad = tmp_path / "bad.mp4"; v_bad.write_bytes(b"x")
+    items = [FileItem(v_ok, "video", 1), FileItem(v_bad, "video", 1)]
+
+    def _cv(src, *a, **k):
+        if src.name == "bad.mp4":
+            raise RuntimeError("boom")
+
+    m = _mocks(tmp_path, compress_video=MagicMock(side_effect=_cv))
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(),
+                              progress_cb=MagicMock(), log_cb=MagicMock(),
+                              root=tmp_path)
+    assert result["success"] == 1
+    assert result["failed"] == 1
+    assert result["failed_files"] == [str(v_bad)]
+    assert items[0].status == "done"
+    assert items[1].status == "failed"
+
+
+def test_progress_called(tmp_path):
+    items = _make_items(tmp_path)[:2]
+    progress = MagicMock()
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(), progress_cb=progress,
+                     log_cb=MagicMock(), root=tmp_path)
+    assert progress.call_count == 2
+    assert progress.call_args_list[-1].args == (2, 2)
+
+
+def test_log_called(tmp_path):
+    items = _make_items(tmp_path)[:2]
+    log = MagicMock()
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(), progress_cb=MagicMock(),
+                     log_cb=log, root=tmp_path)
+    assert log.call_count >= 2
+
+
+def test_backup_called(tmp_path):
+    items = _make_items(tmp_path)
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(backup=True),
+                     progress_cb=MagicMock(), log_cb=MagicMock(),
+                     root=tmp_path)
+    assert m["backup_file"].call_count == 4
+
+
+def test_no_backup(tmp_path):
+    items = _make_items(tmp_path)
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(backup=False),
+                     progress_cb=MagicMock(), log_cb=MagicMock(),
+                     root=tmp_path)
+    assert m["backup_file"].call_count == 0
+
+
+def test_mixed_types(tmp_path):
+    v = tmp_path / "a.mp4"; v.write_bytes(b"x")
+    img = tmp_path / "c.png"; img.write_bytes(b"x")
+    items = [FileItem(v, "video", 1), FileItem(img, "image", 1)]
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(),
+                              progress_cb=MagicMock(), log_cb=MagicMock(),
+                              root=tmp_path)
+    assert result["success"] == 2
+    assert m["compress_video"].call_count == 1
+    assert m["compress_image"].call_count == 1
