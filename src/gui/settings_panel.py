@@ -133,6 +133,9 @@ class SettingsPanel(QWidget):
         self.recursive_check = QCheckBox("Scan subdirectories")
         self.recursive_check.setChecked(True)
 
+        self.skip_larger_check = QCheckBox("Skip if result is not smaller")
+        self.skip_larger_check.setChecked(True)
+
         # --- Layout ---
         form = QFormLayout(self)
         form.addRow(_section_header("Video"))
@@ -149,6 +152,7 @@ class SettingsPanel(QWidget):
         form.addRow("Image workers", self.image_workers_spin)
         form.addRow(self.backup_check)
         form.addRow(self.recursive_check)
+        form.addRow(self.skip_larger_check)
 
         # Initial visibility state
         self._on_mode_changed(0)
@@ -173,4 +177,5 @@ class SettingsPanel(QWidget):
             image_workers=self.image_workers_spin.value(),
             backup=self.backup_check.isChecked(),
             recursive=self.recursive_check.isChecked(),
+            skip_larger=self.skip_larger_check.isChecked(),
         )

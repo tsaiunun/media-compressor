@@ -1,0 +1,107 @@
+"""Test worker: compress a single file at multiple quality levels for comparison."""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from src.ffmpeg_util import build_video_cmd, find_ffmpeg
+from src.image_worker import compress_image
+
+# Video test levels: (label, mode, crf, target_bitrate_k)
+VIDEO_LEVELS = [
+    ("CRF 18 (high)", "crf", 18, None),
+    ("CRF 20", "crf", 20, None),
+    ("CRF 23 (balanced)", "crf", 23, None),
+    ("CRF 25", "crf", 25, None),
+    ("CRF 28", "crf", 28, None),
+    ("CRF 30", "crf", 30, None),
+    ("CRF 32", "crf", 32, None),
+    ("CRF 35 (smallest)", "crf", 35, None),
+    ("4 Mbps", "bitrate", 0, 4000),
+    ("8 Mbps", "bitrate", 0, 8000),
+    ("12 Mbps", "bitrate", 0, 12000),
+    ("16 Mbps", "bitrate", 0, 16000),
+]
+
+# Image test levels: (label, quality)
+IMAGE_LEVELS = [
+    ("Q30", 30),
+    ("Q50", 50),
+    ("Q65", 65),
+    ("Q80", 80),
+    ("Q85", 85),
+    ("Q90", 90),
+    ("Q95", 95),
+    ("Q100", 100),
+]
+
+
+def _fmt_size(nbytes: int) -> str:
+    if nbytes < 1024:
+        return f"{nbytes} B"
+    elif nbytes < 1024 ** 2:
+        return f"{nbytes / 1024:.1f} KB"
+    elif nbytes < 1024 ** 3:
+        return f"{nbytes / 1024 ** 2:.1f} MB"
+    else:
+        return f"{nbytes / 1024 ** 3:.2f} GB"
+
+
+def test_video(src: Path, output_dir: Path, codec: str, log_cb) -> None:
+    """Compress a video at multiple levels; log sizes."""
+    ffmpeg_path = find_ffmpeg()
+    if ffmpeg_path is None:
+        log_cb("ERROR: ffmpeg not found")
+        return
+
+    orig_size = src.stat().st_size
+    log_cb(f"Original: {src.name} = {_fmt_size(orig_size)}")
+    log_cb(f"Codec: {codec}")
+    log_cb("-" * 50)
+
+    for label, mode, crf, bitrate_k in VIDEO_LEVELS:
+        out = output_dir / f"test_{label.replace(' ', '_').replace('(', '').replace(')', '')}.mp4"
+        try:
+            cmd = build_video_cmd(
+                src, out, codec, "mp4", crf, "aac",
+                mode=mode, target_bitrate_k=bitrate_k,
+            )
+            cmd[0] = ffmpeg_path
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            if result.returncode != 0:
+                log_cb(f"  {label}: FAILED ({result.stderr[-100:]})")
+                continue
+            new_size = out.stat().st_size
+            delta = new_size - orig_size
+            pct = (delta / orig_size * 100) if orig_size else 0
+            sign = "+" if delta > 0 else ""
+            log_cb(f"  {label:<22} {_fmt_size(new_size):>10}  ({sign}{pct:.1f}%)")
+        except subprocess.TimeoutExpired:
+            log_cb(f"  {label}: TIMEOUT")
+        except Exception as e:
+            log_cb(f"  {label}: ERROR ({e})")
+
+    log_cb("-" * 50)
+    log_cb(f"Output dir: {output_dir}")
+
+
+def test_image(src: Path, output_dir: Path, log_cb) -> None:
+    """Compress an image at multiple quality levels; log sizes."""
+    orig_size = src.stat().st_size
+    log_cb(f"Original: {src.name} = {_fmt_size(orig_size)}")
+    log_cb("-" * 50)
+
+    for label, quality in IMAGE_LEVELS:
+        out = output_dir / f"test_{label}.jpg"
+        try:
+            compress_image(src, out, "jpg", quality)
+            new_size = out.stat().st_size
+            delta = new_size - orig_size
+            pct = (delta / orig_size * 100) if orig_size else 0
+            sign = "+" if delta > 0 else ""
+            log_cb(f"  {label:<22} {_fmt_size(new_size):>10}  ({sign}{pct:.1f}%)")
+        except Exception as e:
+            log_cb(f"  {label}: ERROR ({e})")
+
+    log_cb("-" * 50)
+    log_cb(f"Output dir: {output_dir}")

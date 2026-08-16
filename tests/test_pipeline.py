@@ -22,18 +22,25 @@ def _make_items(tmp_path: Path) -> list[FileItem]:
 def _settings(**kw) -> Settings:
     base = dict(video_codec="h264_nvenc", container="keep", quality="balanced",
                 image_out="keep", image_quality=85,
-                video_workers=2, image_workers=2, backup=False, recursive=True)
+                video_workers=2, image_workers=2, backup=False, recursive=True,
+                skip_larger=False)
     base.update(kw)
     return Settings(**base)
 
 
 def _mocks(tmp_path: Path, **mock_kw) -> dict:
     """Build the mock dict used to patch src.pipeline."""
+    def _fake_compress_video(src, dst, *a, **k):
+        dst.write_bytes(b"x" * 100)  # simulate compressed output
+
+    def _fake_compress_image(src, dst, *a, **k):
+        dst.write_bytes(b"x" * 100)  # simulate compressed output
+
     m = dict(
         find_ffmpeg=MagicMock(return_value="/usr/bin/ffmpeg"),
-        probe=MagicMock(return_value={"audio_codec": "aac", "video_codec": "h264"}),
-        compress_video=MagicMock(),
-        compress_image=MagicMock(),
+        probe=MagicMock(return_value={"audio_codec": "aac", "video_codec": "h264", "video_bitrate": 8_000_000}),
+        compress_video=MagicMock(side_effect=_fake_compress_video),
+        compress_image=MagicMock(side_effect=_fake_compress_image),
         backup_file=MagicMock(return_value=tmp_path / "backup" / "x.bak"),
         replace_inplace=MagicMock(side_effect=lambda tmp, dest, new_ext=None: dest),
     )
@@ -58,9 +65,10 @@ def test_single_failure(tmp_path):
     v_bad = tmp_path / "bad.mp4"; v_bad.write_bytes(b"x")
     items = [FileItem(v_ok, "video", 1), FileItem(v_bad, "video", 1)]
 
-    def _cv(src, *a, **k):
+    def _cv(src, dst, *a, **k):
         if src.name == "bad.mp4":
             raise RuntimeError("boom")
+        dst.write_bytes(b"x" * 100)  # ok.mp4: simulate success
 
     m = _mocks(tmp_path, compress_video=MagicMock(side_effect=_cv))
     with patch.multiple("src.pipeline", **m):

@@ -39,3 +39,4 @@ class Settings:
     image_workers: int = 16
     backup: bool = True
     recursive: bool = True
+    skip_larger: bool = True  # 壓縮結果不比原檔小就跳過替換

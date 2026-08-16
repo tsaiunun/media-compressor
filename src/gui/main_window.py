@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, QUrl, QThread, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QFrame,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -23,6 +24,7 @@ from src.gui.settings_panel import SettingsPanel
 from src.models import IMAGE_EXTS, VIDEO_EXTS, FileItem
 from src.pipeline import run_pipeline
 from src.scanner import scan_folder
+from src.test_worker import test_video, test_image
 
 
 def _classify_file(path: Path) -> FileItem:
@@ -93,6 +95,37 @@ class _WorkerThread(QThread):
         self.result_signal.emit(result)
 
 
+class _TestThread(QThread):
+    """Runs the multi-level test compression off the GUI thread."""
+
+    log_signal = Signal(str)
+    done_signal = Signal()
+
+    def __init__(self, src: Path, output_dir: Path, kind: str,
+                 codec: str, log_cb, parent=None):
+        super().__init__(parent)
+        self._src = src
+        self._output_dir = output_dir
+        self._kind = kind
+        self._codec = codec
+        self._log_cb = log_cb
+
+    def run(self) -> None:
+        def _log(msg: str):
+            self.log_signal.emit(msg)
+            self._log_cb(msg)
+
+        try:
+            if self._kind == "video":
+                test_video(self._src, self._output_dir, self._codec, _log)
+            else:
+                test_image(self._src, self._output_dir, _log)
+        except Exception as e:
+            _log(f"ERROR: {e}")
+        finally:
+            self.done_signal.emit()
+
+
 class MainWindow(QMainWindow):
     """Top-level window: drop area, file table, settings, compress, log."""
 
@@ -128,7 +161,16 @@ class MainWindow(QMainWindow):
         self.compress_button = QPushButton("Compress")
         self.compress_button.setEnabled(False)
         self.compress_button.clicked.connect(self._on_compress)
-        layout.addWidget(self.compress_button)
+
+        self.test_button = QPushButton("Test levels")
+        self.test_button.setEnabled(False)
+        self.test_button.setToolTip("Compress selected file at multiple quality levels for comparison")
+        self.test_button.clicked.connect(self._on_test)
+
+        btn_row = QHBoxLayout()
+        btn_row.addWidget(self.compress_button, 1)
+        btn_row.addWidget(self.test_button, 1)
+        layout.addLayout(btn_row)
 
         self.log_view = LogView()
         self.log_view.setMaximumHeight(150)
@@ -138,7 +180,9 @@ class MainWindow(QMainWindow):
 
     def _on_files_loaded(self, items: list[FileItem]) -> None:
         self.file_table.set_items(items)
-        self.compress_button.setEnabled(bool(items))
+        has_files = bool(items)
+        self.compress_button.setEnabled(has_files)
+        self.test_button.setEnabled(has_files)
         self.log_view.append_log(f"Loaded {len(items)} files")
 
     def _on_compress(self) -> None:
@@ -169,7 +213,21 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, result: dict) -> None:
         self.compress_button.setEnabled(True)
-        lines = [f"成功: {result['success']}  失敗: {result['failed']}"]
+        lines = [
+            f"成功: {result['success']}  "
+            f"跳過: {result.get('skipped', 0)}  "
+            f"失敗: {result['failed']}"
+        ]
+        # Saved space
+        saved = result.get("saved_bytes", 0)
+        if saved > 0:
+            if saved >= 1024 ** 3:
+                saved_str = f"{saved / 1024 ** 3:.2f} GB"
+            elif saved >= 1024 ** 2:
+                saved_str = f"{saved / 1024 ** 2:.1f} MB"
+            else:
+                saved_str = f"{saved / 1024:.1f} KB"
+            lines.append(f"節省空間: {saved_str}")
         if result.get("stats"):
             lines.append("")
             lines.append("─" * 30)
@@ -182,3 +240,39 @@ class MainWindow(QMainWindow):
             if result["failed"] > 20:
                 lines.append(f"  ... 及另外 {result['failed'] - 20} 個")
         QMessageBox.information(self, "完成", "\n".join(lines))
+
+    def _on_test(self) -> None:
+        """Compress the first selected file at multiple quality levels."""
+        items = self.file_table.get_items()
+        if not items:
+            return
+        # Pick the first video or image item
+        target = None
+        for item in items:
+            if item.kind in ("video", "image"):
+                target = item
+                break
+        if target is None:
+            QMessageBox.warning(self, "No media", "No video or image file selected.")
+            return
+
+        if target.kind == "video" and find_ffmpeg() is None:
+            QMessageBox.critical(self, "ffmpeg not found",
+                                 "Please install ffmpeg and add to PATH.")
+            return
+
+        output_dir = target.path.parent / "__test_output__"
+        output_dir.mkdir(exist_ok=True)
+
+        self.test_button.setEnabled(False)
+        self.log_view.append_log(f"=== TEST: {target.path.name} ===")
+
+        if target.kind == "video":
+            codec = self.settings_panel.video_codec_combo.currentData()
+            t = _TestThread(target.path, output_dir, "video", codec,
+                            self.log_view.append_log, self)
+        else:
+            t = _TestThread(target.path, output_dir, "image", "",
+                            self.log_view.append_log, self)
+        t.done_signal.connect(lambda: self.test_button.setEnabled(True))
+        t.start()

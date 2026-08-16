@@ -18,6 +18,18 @@ from .video_worker import compress_video
 _DEFAULT_CRF = {"libx264": 23, "libx265": 24, "libsvtav1": 30}
 
 
+def _fmt_size(nbytes: int) -> str:
+    """Format bytes as human-readable string."""
+    if nbytes < 1024:
+        return f"{nbytes} B"
+    elif nbytes < 1024 ** 2:
+        return f"{nbytes / 1024:.1f} KB"
+    elif nbytes < 1024 ** 3:
+        return f"{nbytes / 1024 ** 2:.1f} MB"
+    else:
+        return f"{nbytes / 1024 ** 3:.2f} GB"
+
+
 def run_pipeline(items: list[FileItem], settings: Settings,
                  progress_cb: Callable, log_cb: Callable) -> dict:
     """Compress all items in parallel; return success/failure summary + stats."""
@@ -26,7 +38,7 @@ def run_pipeline(items: list[FileItem], settings: Settings,
     total = len(items)
 
     lock = threading.Lock()
-    state = {"done": 0}
+    state = {"done": 0, "saved_bytes": 0}
     # Track per-format stats: key=(ext, action), value=count
     stats_counter: Counter = Counter()
 
@@ -48,6 +60,7 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         probe_info = probe(item.path)
         audio_codec = probe_info.get("audio_codec")
         orig_bitrate = probe_info.get("video_bitrate")  # bits/s or None
+        orig_size = item.path.stat().st_size
 
         codec_key = settings.video_codec.replace("_nvenc", "")
         crf = QUALITY_PRESETS[settings.quality].get(
@@ -64,19 +77,33 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             target_bitrate_k = settings.target_bitrate * 1000  # Mbps -> kbps
         elif mode == "percent":
             if orig_bitrate is None:
-                # Can't compute percent without original bitrate; fall back to CRF
                 mode = "crf"
             else:
                 target_bitrate_k = int(orig_bitrate / 1000 * settings.target_percent / 100)
                 if target_bitrate_k < 100:
-                    target_bitrate_k = 100  # floor 100 kbps
+                    target_bitrate_k = 100
 
         compress_video(item.path, tmp_path, ffmpeg_path, settings.video_codec,
                        settings.container, crf, audio_codec,
                        mode=mode, target_bitrate_k=target_bitrate_k)
+
+        # skip_larger check
+        new_size = tmp_path.stat().st_size
+        if settings.skip_larger and new_size >= orig_size:
+            tmp_path.unlink(missing_ok=True)
+            item.status = "skipped"
+            log_cb(f"SKIP: {item.path.name} (not smaller)")
+            _tick()
+            return
+
         if settings.backup:
             backup_file(item.path)
         replace_inplace(tmp_path, item.path, new_ext)
+
+        # Record savings
+        saved = orig_size - new_size
+        with lock:
+            state["saved_bytes"] += saved
 
         # Determine action description
         if new_ext is None:
@@ -86,11 +113,12 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         _record_stat(item, action)
 
         item.status = "done"
-        log_cb(f"OK: {item.path.name}")
+        log_cb(f"OK: {item.path.name} (saved {_fmt_size(saved)})")
         _tick()
 
     def _process_image(item: FileItem) -> None:
         item.status = "processing"
+        orig_size = item.path.stat().st_size
         out_format = "keep" if settings.image_out == "keep" else settings.image_out
         if settings.image_out == "keep":
             new_ext = None
@@ -105,9 +133,24 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             item.path.stem + "_tmp" + (new_ext or item.path.suffix))
 
         compress_image(item.path, tmp_path, out_format, settings.image_quality)
+
+        # skip_larger check
+        new_size = tmp_path.stat().st_size
+        if settings.skip_larger and new_size >= orig_size:
+            tmp_path.unlink(missing_ok=True)
+            item.status = "skipped"
+            log_cb(f"SKIP: {item.path.name} (not smaller)")
+            _tick()
+            return
+
         if settings.backup:
             backup_file(item.path)
         replace_inplace(tmp_path, item.path, new_ext)
+
+        # Record savings
+        saved = orig_size - new_size
+        with lock:
+            state["saved_bytes"] += saved
 
         # Determine action description
         if new_ext is None:
@@ -117,7 +160,7 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         _record_stat(item, action)
 
         item.status = "done"
-        log_cb(f"OK: {item.path.name}")
+        log_cb(f"OK: {item.path.name} (saved {_fmt_size(saved)})")
         _tick()
 
     def _safe(fn, item: FileItem) -> None:
@@ -136,6 +179,7 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             f.result()
 
     failed_items = [i for i in items if i.status == "failed"]
+    skipped_items = [i for i in items if i.status == "skipped"]
 
     # Build stats list: [(ext, action, count), ...] sorted by count desc
     stats = [
@@ -145,8 +189,10 @@ def run_pipeline(items: list[FileItem], settings: Settings,
     ]
 
     return {
-        "success": total - len(failed_items),
+        "success": total - len(failed_items) - len(skipped_items),
         "failed": len(failed_items),
+        "skipped": len(skipped_items),
         "failed_files": [str(i.path) for i in failed_items],
         "stats": stats,
+        "saved_bytes": state["saved_bytes"],
     }
