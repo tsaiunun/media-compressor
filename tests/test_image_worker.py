@@ -149,3 +149,44 @@ def test_png_lossy_smaller(tmp_path: Path):
         assert d.format == "PNG"
     # Strong quantization should shrink the file.
     assert dst.stat().st_size < base.stat().st_size
+
+
+def test_png_lossy_strip_metadata_not_black(tmp_path: Path):
+    """Regression: lossy quantize + metadata strip must NOT produce an
+    all-black image. frombytes/tobytes dropped the P-mode palette."""
+    src = tmp_path / "src.png"
+    dst = tmp_path / "dst.png"
+    img = PIL.Image.new("RGB", (50, 50))
+    for x in range(50):
+        for y in range(50):
+            img.putpixel((x, y), (x * 5, y * 5, 100))
+    img.save(src, "PNG")
+
+    compress_image(src, dst, "png", 90, remove_metadata=True, png_lossy=1)
+
+    with PIL.Image.open(dst) as d:
+        r, g, b = d.convert("RGB").getpixel((10, 10))
+    assert not (r == 0 and g == 0 and b == 0), "output image is black!"
+    # Should be reasonably close to the original pixel (50, 50, 100).
+    assert abs(r - 50) < 30 and abs(g - 50) < 30 and abs(b - 100) < 30
+
+
+def test_strip_metadata_preserves_palette(tmp_path: Path):
+    """P-mode source + remove_metadata must keep its palette (not black)."""
+    src = tmp_path / "src.png"
+    dst = tmp_path / "dst.png"
+    img = PIL.Image.new("P", (50, 50))
+    pal = []
+    for i in range(256):
+        pal += [i, i, i]
+    img.putpalette(pal)
+    for x in range(50):
+        for y in range(50):
+            img.putpixel((x, y), (x * 5) % 256)
+    img.save(src, "PNG")
+
+    compress_image(src, dst, "png", 90, remove_metadata=True)
+
+    with PIL.Image.open(dst) as d:
+        r, g, b = d.convert("RGB").getpixel((10, 10))
+    assert (r, g, b) == (50, 50, 50), f"palette lost, got {(r, g, b)}"

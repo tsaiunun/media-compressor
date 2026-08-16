@@ -50,9 +50,14 @@ def _strip_metadata(img: PIL.Image.Image) -> PIL.Image.Image:
 
     Only meaningful for PNG (tEXt/iCCP chunks such as artist/source from
     gallery-dl). Other formats are left as-is.
+
+    NOTE: must use copy() + clear info, NOT frombytes/tobytes — rebuilding
+    from raw bytes loses the palette on P-mode (indexed) images, producing
+    an all-black image.
     """
-    # frombytes builds a fresh image from raw pixels only — no info carried over.
-    return PIL.Image.frombytes(img.mode, img.size, img.tobytes())
+    clean = img.copy()
+    clean.info = {}
+    return clean
 
 
 def _pnginfo_from(img: PIL.Image.Image) -> "PIL.PngImagePlugin.PngInfo":
