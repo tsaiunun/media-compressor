@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QSpinBox,
     QSlider,
     QFormLayout,
@@ -136,6 +137,23 @@ class SettingsPanel(QWidget):
         self.skip_larger_check = QCheckBox("Skip if result is not smaller")
         self.skip_larger_check.setChecked(True)
 
+        self.remove_metadata_check = QCheckBox("Strip image metadata (EXIF/XMP)")
+        self.remove_metadata_check.setChecked(True)
+
+        # --- Filters (applied when files are loaded) ---
+        self.include_video_check = QCheckBox("Include videos")
+        self.include_video_check.setChecked(True)
+
+        self.include_image_check = QCheckBox("Include images")
+        self.include_image_check.setChecked(True)
+
+        self.ext_filter_edit = QLineEdit()
+        self.ext_filter_edit.setPlaceholderText("e.g. .png,.jpg,.webp (empty = all)")
+        self.ext_filter_edit.setToolTip(
+            "Only files with these extensions are loaded. Comma-separated, "
+            "empty means all."
+        )
+
         # --- Layout ---
         form = QFormLayout(self)
         form.addRow(_section_header("Video"))
@@ -153,6 +171,11 @@ class SettingsPanel(QWidget):
         form.addRow(self.backup_check)
         form.addRow(self.recursive_check)
         form.addRow(self.skip_larger_check)
+        form.addRow(self.remove_metadata_check)
+        form.addRow(_section_header("Filters (on load)"))
+        form.addRow(self.include_video_check)
+        form.addRow(self.include_image_check)
+        form.addRow("Extension filter", self.ext_filter_edit)
 
         # Initial visibility state
         self._on_mode_changed(0)
@@ -178,4 +201,8 @@ class SettingsPanel(QWidget):
             backup=self.backup_check.isChecked(),
             recursive=self.recursive_check.isChecked(),
             skip_larger=self.skip_larger_check.isChecked(),
+            remove_metadata=self.remove_metadata_check.isChecked(),
+            include_video=self.include_video_check.isChecked(),
+            include_image=self.include_image_check.isChecked(),
+            ext_filter=self.ext_filter_edit.text().strip(),
         )

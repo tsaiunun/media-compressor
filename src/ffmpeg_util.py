@@ -43,12 +43,15 @@ def probe(path: Path) -> dict:
         "-print_format", "json", "-show_streams",
         str(path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    # bytes + explicit UTF-8 decode: ffprobe emits UTF-8 JSON, but on
+    # Traditional-Chinese Windows text=True would use cp950 and crash.
+    result = subprocess.run(cmd, capture_output=True)
     if result.returncode != 0:
         raise RuntimeError(
-            f"ffprobe failed for {path}: {result.stderr.strip()}"
+            f"ffprobe failed for {path}: "
+            f"{result.stderr.decode('utf-8', errors='replace').strip()}"
         )
-    data = json.loads(result.stdout)
+    data = json.loads(result.stdout.decode("utf-8", errors="replace"))
     audio_codec = None
     video_codec = None
     video_bitrate = None

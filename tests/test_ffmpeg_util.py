@@ -72,7 +72,7 @@ def test_build_video_cmd_mkv_no_faststart():
 
 # --- probe -------------------------------------------------------------------
 
-def _fake_run(stdout: str, returncode: int = 0, stderr: str = ""):
+def _fake_run(stdout: bytes, returncode: int = 0, stderr: bytes = b""):
     m = mock.Mock()
     m.returncode = returncode
     m.stdout = stdout
@@ -88,7 +88,7 @@ def test_probe():
         ]
     }
     with mock.patch("src.ffmpeg_util.subprocess.run",
-                    return_value=_fake_run(json.dumps(payload))):
+                    return_value=_fake_run(json.dumps(payload).encode())):
         result = probe(Path("in.mp4"))
     assert result["audio_codec"] == "aac"
     assert result["video_codec"] == "h264"
@@ -101,7 +101,7 @@ def test_probe_no_audio():
         ]
     }
     with mock.patch("src.ffmpeg_util.subprocess.run",
-                    return_value=_fake_run(json.dumps(payload))):
+                    return_value=_fake_run(json.dumps(payload).encode())):
         result = probe(Path("in.mp4"))
     assert result["audio_codec"] is None
     assert result["video_codec"] == "h264"
@@ -109,6 +109,6 @@ def test_probe_no_audio():
 
 def test_probe_failure_raises():
     with mock.patch("src.ffmpeg_util.subprocess.run",
-                    return_value=_fake_run("", returncode=1, stderr="boom")):
+                    return_value=_fake_run(b"", returncode=1, stderr=b"boom")):
         with pytest.raises(RuntimeError):
             probe(Path("bad.mp4"))

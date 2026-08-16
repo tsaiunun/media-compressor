@@ -9,7 +9,7 @@ import pytest
 from src.video_worker import compress_video
 
 
-def _completed(returncode: int, stdout: str = "", stderr: str = ""):
+def _completed(returncode: int, stdout: bytes = b"", stderr: bytes = b""):
     return mock.Mock(
         returncode=returncode, stdout=stdout, stderr=stderr
     )
@@ -38,7 +38,7 @@ def test_compress_video_success():
 def test_compress_video_failure():
     with mock.patch(
         "src.video_worker.subprocess.run",
-        return_value=_completed(1, stderr="error: unsupported codec"),
+        return_value=_completed(1, stderr=b"error: unsupported codec"),
     ):
         with pytest.raises(RuntimeError, match="unsupported codec"):
             compress_video(

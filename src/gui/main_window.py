@@ -1,6 +1,8 @@
 """Main application window for Media Compressor."""
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, QThread, Signal
@@ -79,11 +81,14 @@ class _WorkerThread(QThread):
     progress_signal = Signal(int, int)
     log_signal = Signal(str)
     result_signal = Signal(dict)
+    current_signal = Signal(str)
 
-    def __init__(self, items: list[FileItem], settings, parent=None):
+    def __init__(self, items: list[FileItem], settings,
+                 cancel_event, parent=None):
         super().__init__(parent)
         self._items = items
         self._settings = settings
+        self._cancel_event = cancel_event
 
     def run(self) -> None:
         result = run_pipeline(
@@ -91,6 +96,8 @@ class _WorkerThread(QThread):
             self._settings,
             progress_cb=lambda done, total: self.progress_signal.emit(done, total),
             log_cb=lambda msg: self.log_signal.emit(msg),
+            current_cb=lambda name: self.current_signal.emit(name),
+            cancel_event=self._cancel_event,
         )
         self.result_signal.emit(result)
 
@@ -153,14 +160,22 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.settings_panel)
         layout.addWidget(splitter, stretch=1)
 
-        # 3. Bottom: progress bar, compress button, log.
+        # 3. Bottom: progress bar, status, buttons, log.
         self.progress_bar = QProgressBar()
         self.progress_bar.setValue(0)
         layout.addWidget(self.progress_bar)
 
+        self.status_label = QLabel("")
+        self.status_label.setStyleSheet("color: #888;")
+        layout.addWidget(self.status_label)
+
         self.compress_button = QPushButton("Compress")
         self.compress_button.setEnabled(False)
         self.compress_button.clicked.connect(self._on_compress)
+
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self._on_cancel)
 
         self.test_button = QPushButton("Test levels")
         self.test_button.setEnabled(False)
@@ -169,6 +184,7 @@ class MainWindow(QMainWindow):
 
         btn_row = QHBoxLayout()
         btn_row.addWidget(self.compress_button, 1)
+        btn_row.addWidget(self.cancel_button, 1)
         btn_row.addWidget(self.test_button, 1)
         layout.addLayout(btn_row)
 
@@ -179,6 +195,18 @@ class MainWindow(QMainWindow):
     # -- slots ----------------------------------------------------------
 
     def _on_files_loaded(self, items: list[FileItem]) -> None:
+        # Apply type / extension filters from settings.
+        s = self.settings_panel.get_settings()
+        if s.ext_filter:
+            allowed = {
+                e.strip().lower() for e in s.ext_filter.split(",") if e.strip()
+            }
+            items = [i for i in items if i.path.suffix.lower() in allowed]
+        if not s.include_video:
+            items = [i for i in items if i.kind != "video"]
+        if not s.include_image:
+            items = [i for i in items if i.kind != "image"]
+
         self.file_table.set_items(items)
         has_files = bool(items)
         self.compress_button.setEnabled(has_files)
@@ -198,26 +226,55 @@ class MainWindow(QMainWindow):
             )
             return
 
+        self._compress_start = time.monotonic()
+        self._cancel_event = threading.Event()
         self.compress_button.setEnabled(False)
+        self.test_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
         self.progress_bar.setValue(0)
-        self._worker = _WorkerThread(items, settings, self)
+        self.status_label.setText("準備中…")
+        self._worker = _WorkerThread(items, settings, self._cancel_event, self)
         self._worker.progress_signal.connect(self._on_progress)
         self._worker.log_signal.connect(self.log_view.append_log)
+        self._worker.current_signal.connect(self._on_current)
         self._worker.result_signal.connect(self._on_done)
         self._worker.finished.connect(self._worker.deleteLater)
         self._worker.start()
 
+    def _on_cancel(self) -> None:
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+            self.cancel_button.setEnabled(False)
+            self.status_label.setText("取消中… (等待進行中的檔案完成)")
+
+    def _on_current(self, name: str) -> None:
+        self.status_label.setText(f"處理中: {name}")
+
     def _on_progress(self, done: int, total: int) -> None:
         self.progress_bar.setMaximum(total)
         self.progress_bar.setValue(done)
+        elapsed = time.monotonic() - self._compress_start
+        if done > 0:
+            speed = done / elapsed if elapsed > 0 else 0
+            remaining = (total - done) / speed if speed > 0 else 0
+            self.status_label.setText(
+                f"{done}/{total}  ({done * 100 // total}%)  "
+                f"{speed:.1f} 檔/秒  剩餘約 {remaining:.0f} 秒"
+            )
 
     def _on_done(self, result: dict) -> None:
         self.compress_button.setEnabled(True)
+        self.test_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+        elapsed = result.get("elapsed", 0)
         lines = [
             f"成功: {result['success']}  "
             f"跳過: {result.get('skipped', 0)}  "
+            f"取消: {result.get('cancelled', 0)}  "
             f"失敗: {result['failed']}"
         ]
+        if elapsed > 0:
+            lines.append(f"耗時: {elapsed:.1f} 秒")
         # Saved space
         saved = result.get("saved_bytes", 0)
         if saved > 0:

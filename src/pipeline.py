@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,8 +32,15 @@ def _fmt_size(nbytes: int) -> str:
 
 
 def run_pipeline(items: list[FileItem], settings: Settings,
-                 progress_cb: Callable, log_cb: Callable) -> dict:
-    """Compress all items in parallel; return success/failure summary + stats."""
+                 progress_cb: Callable, log_cb: Callable,
+                 current_cb: Callable | None = None,
+                 cancel_event: threading.Event | None = None) -> dict:
+    """Compress all items in parallel; return success/failure summary + stats.
+
+    - current_cb(name): called when a file starts processing (for GUI status).
+    - cancel_event: when set, remaining files are marked "cancelled" and the
+      pipeline stops as soon as in-flight files finish.
+    """
     video_items = [i for i in items if i.kind == "video"]
     image_items = [i for i in items if i.kind == "image"]
     total = len(items)
@@ -41,6 +49,9 @@ def run_pipeline(items: list[FileItem], settings: Settings,
     state = {"done": 0, "saved_bytes": 0}
     # Track per-format stats: key=(ext, action), value=count
     stats_counter: Counter = Counter()
+
+    def _cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
 
     def _tick() -> None:
         with lock:
@@ -52,8 +63,37 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         with lock:
             stats_counter[(ext, action)] += 1
 
+    def _finish(item: FileItem, tmp_path: Path, orig_size: int,
+            new_size: int, new_ext: str | None) -> None:
+        """Shared post-compress: backup, replace, stats, log."""
+        if settings.backup:
+            backup_file(item.path)
+        replace_inplace(tmp_path, item.path, new_ext)
+
+        # Record savings
+        saved = orig_size - new_size
+        with lock:
+            state["saved_bytes"] += saved
+
+        # Determine action description
+        if new_ext is None:
+            action = "壓縮"
+        else:
+            action = f"壓縮並轉換為 {new_ext.lstrip('.').upper()}"
+        _record_stat(item, action)
+
+        item.status = "done"
+        log_cb(f"OK: {item.path.name} (saved {_fmt_size(saved)})")
+        _tick()
+
     def _process_video(item: FileItem) -> None:
+        if _cancelled():
+            item.status = "cancelled"
+            _tick()
+            return
         item.status = "processing"
+        if current_cb:
+            current_cb(item.path.name)
         ffmpeg_path = find_ffmpeg()
         if ffmpeg_path is None:
             raise RuntimeError("ffmpeg not found")
@@ -96,28 +136,16 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             _tick()
             return
 
-        if settings.backup:
-            backup_file(item.path)
-        replace_inplace(tmp_path, item.path, new_ext)
-
-        # Record savings
-        saved = orig_size - new_size
-        with lock:
-            state["saved_bytes"] += saved
-
-        # Determine action description
-        if new_ext is None:
-            action = "壓縮"
-        else:
-            action = f"壓縮並轉換為 {new_ext.lstrip('.').upper()}"
-        _record_stat(item, action)
-
-        item.status = "done"
-        log_cb(f"OK: {item.path.name} (saved {_fmt_size(saved)})")
-        _tick()
+        _finish(item, tmp_path, orig_size, new_size, new_ext)
 
     def _process_image(item: FileItem) -> None:
+        if _cancelled():
+            item.status = "cancelled"
+            _tick()
+            return
         item.status = "processing"
+        if current_cb:
+            current_cb(item.path.name)
         orig_size = item.path.stat().st_size
         out_format = "keep" if settings.image_out == "keep" else settings.image_out
         if settings.image_out == "keep":
@@ -132,7 +160,8 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         tmp_path = item.path.parent / (
             item.path.stem + "_tmp" + (new_ext or item.path.suffix))
 
-        compress_image(item.path, tmp_path, out_format, settings.image_quality)
+        compress_image(item.path, tmp_path, out_format, settings.image_quality,
+                       remove_metadata=settings.remove_metadata)
 
         # skip_larger check
         new_size = tmp_path.stat().st_size
@@ -143,25 +172,7 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             _tick()
             return
 
-        if settings.backup:
-            backup_file(item.path)
-        replace_inplace(tmp_path, item.path, new_ext)
-
-        # Record savings
-        saved = orig_size - new_size
-        with lock:
-            state["saved_bytes"] += saved
-
-        # Determine action description
-        if new_ext is None:
-            action = "壓縮"
-        else:
-            action = f"壓縮並轉換為 {new_ext.lstrip('.').upper()}"
-        _record_stat(item, action)
-
-        item.status = "done"
-        log_cb(f"OK: {item.path.name} (saved {_fmt_size(saved)})")
-        _tick()
+        _finish(item, tmp_path, orig_size, new_size, new_ext)
 
     def _safe(fn, item: FileItem) -> None:
         try:
@@ -171,15 +182,18 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             log_cb(f"FAIL: {item.path.name} — {e}")
             _tick()
 
+    start = time.monotonic()
     with ThreadPoolExecutor(max_workers=settings.video_workers) as vp, \
             ThreadPoolExecutor(max_workers=settings.image_workers) as ip:
         vfutures = [vp.submit(_safe, _process_video, i) for i in video_items]
         ifutures = [ip.submit(_safe, _process_image, i) for i in image_items]
         for f in vfutures + ifutures:
             f.result()
+    elapsed = time.monotonic() - start
 
     failed_items = [i for i in items if i.status == "failed"]
     skipped_items = [i for i in items if i.status == "skipped"]
+    cancelled_items = [i for i in items if i.status == "cancelled"]
 
     # Build stats list: [(ext, action, count), ...] sorted by count desc
     stats = [
@@ -189,10 +203,13 @@ def run_pipeline(items: list[FileItem], settings: Settings,
     ]
 
     return {
-        "success": total - len(failed_items) - len(skipped_items),
+        "success": total - len(failed_items) - len(skipped_items)
+                    - len(cancelled_items),
         "failed": len(failed_items),
         "skipped": len(skipped_items),
+        "cancelled": len(cancelled_items),
         "failed_files": [str(i.path) for i in failed_items],
         "stats": stats,
         "saved_bytes": state["saved_bytes"],
+        "elapsed": elapsed,
     }

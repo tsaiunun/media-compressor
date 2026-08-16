@@ -158,3 +158,33 @@ def test_stats_conversion(tmp_path):
                               progress_cb=MagicMock(), log_cb=MagicMock())
     stats = {(s["ext"], s["action"]): s["count"] for s in result["stats"]}
     assert stats.get(("MOV", "壓縮並轉換為 MP4")) == 1
+
+
+def test_cancel(tmp_path):
+    """Setting the cancel event marks remaining items as cancelled."""
+    import threading
+
+    items = _make_items(tmp_path)
+    cancel = threading.Event()
+    cancel.set()  # cancel before start
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(),
+                              progress_cb=MagicMock(), log_cb=MagicMock(),
+                              cancel_event=cancel)
+    assert result["cancelled"] == 4
+    assert result["success"] == 0
+    assert all(i.status == "cancelled" for i in items)
+    assert m["compress_video"].call_count == 0
+    assert m["compress_image"].call_count == 0
+
+
+def test_remove_metadata_passed(tmp_path):
+    """settings.remove_metadata is forwarded to compress_image."""
+    img = tmp_path / "c.png"; img.write_bytes(b"x")
+    items = [FileItem(img, "image", 1)]
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(remove_metadata=True),
+                     progress_cb=MagicMock(), log_cb=MagicMock())
+    assert m["compress_image"].call_args.kwargs.get("remove_metadata") is True

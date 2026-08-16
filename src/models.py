@@ -40,3 +40,7 @@ class Settings:
     backup: bool = True
     recursive: bool = True
     skip_larger: bool = True  # 壓縮結果不比原檔小就跳過替換
+    remove_metadata: bool = True  # 圖片移除 EXIF/XMP 等 metadata
+    include_video: bool = True  # 跳過影片
+    include_image: bool = True  # 跳過圖片
+    ext_filter: str = ""  # 副檔名過濾，逗號分隔（如 ".png,.jpg"），空 = 全部

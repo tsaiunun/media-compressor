@@ -82,3 +82,44 @@ def test_unknown_out_format_raises(tmp_path: Path):
 
     with pytest.raises(ValueError):
         compress_image(src, dst, out_format="tiff", quality=90)
+
+
+def _make_png_with_metadata(path: Path) -> None:
+    """Save a PNG with tEXt metadata (artist/source), like gallery-dl output."""
+    import PIL.PngImagePlugin
+    img = _make_rgb()
+    pnginfo = PIL.PngImagePlugin.PngInfo()
+    pnginfo.add_text("artist", "TESTARTIST")
+    pnginfo.add_text("source", "https://example.com/123")
+    img.save(path, "PNG", pnginfo=pnginfo)
+
+
+def test_remove_metadata_png(tmp_path: Path):
+    """PNG tEXt metadata (artist/source) should be stripped."""
+    src = tmp_path / "src.png"
+    dst = tmp_path / "dst.png"
+    _make_png_with_metadata(src)
+
+    # Sanity: source actually has tEXt metadata
+    with PIL.Image.open(src) as s:
+        assert s.info.get("artist") == "TESTARTIST"
+        assert s.info.get("source") == "https://example.com/123"
+
+    compress_image(src, dst, out_format="png", quality=90,
+                   remove_metadata=True)
+
+    with PIL.Image.open(dst) as d:
+        assert d.info.get("artist") is None
+        assert d.info.get("source") is None
+
+
+def test_keep_metadata_default(tmp_path: Path):
+    """Without remove_metadata, PNG tEXt is preserved."""
+    src = tmp_path / "src.png"
+    dst = tmp_path / "dst.png"
+    _make_png_with_metadata(src)
+
+    compress_image(src, dst, out_format="png", quality=90)
+
+    with PIL.Image.open(dst) as d:
+        assert d.info.get("artist") == "TESTARTIST"

@@ -45,11 +45,34 @@ def _to_rgb(img: PIL.Image.Image) -> PIL.Image.Image:
     return img
 
 
-def compress_image(src: Path, dst: Path, out_format: str, quality: int) -> None:
+def _strip_metadata(img: PIL.Image.Image) -> PIL.Image.Image:
+    """Return a pixel-identical image with no embedded metadata.
+
+    Only meaningful for PNG (tEXt/iCCP chunks such as artist/source from
+    gallery-dl). Other formats are left as-is.
+    """
+    # frombytes builds a fresh image from raw pixels only — no info carried over.
+    return PIL.Image.frombytes(img.mode, img.size, img.tobytes())
+
+
+def _pnginfo_from(img: PIL.Image.Image) -> "PIL.PngImagePlugin.PngInfo":
+    """Rebuild a PngInfo from the image's loaded tEXt info (str values only)."""
+    from PIL import PngImagePlugin
+    pnginfo = PngImagePlugin.PngInfo()
+    for k, v in img.info.items():
+        if isinstance(k, str) and isinstance(v, str):
+            pnginfo.add_text(k, v)
+    return pnginfo
+
+
+def compress_image(src: Path, dst: Path, out_format: str, quality: int,
+                   remove_metadata: bool = False) -> None:
     """Compress ``src`` into ``dst``.
 
     - out_format: "keep" (use src extension), "png", "jpg", "webp"
     - quality: 1-100, only meaningful for JPEG/WEBP
+    - remove_metadata: strip embedded metadata (PNG tEXt chunks etc.);
+      when False, existing PNG tEXt is preserved
     """
     fmt = _target_format(Path(src), out_format)
     with PIL.Image.open(src) as img:
@@ -57,7 +80,14 @@ def compress_image(src: Path, dst: Path, out_format: str, quality: int) -> None:
             img = _to_rgb(img)
             img.save(dst, "JPEG", quality=quality, optimize=True)
         elif fmt == "PNG":
-            img.save(dst, "PNG", optimize=True)
+            if remove_metadata:
+                img = _strip_metadata(img)
+                img.save(dst, "PNG", optimize=True)
+            else:
+                # Pillow does not carry tEXt chunks over automatically —
+                # rebuild and pass them explicitly to preserve metadata.
+                img.save(dst, "PNG", optimize=True,
+                         pnginfo=_pnginfo_from(img))
         elif fmt == "WEBP":
             img.save(dst, "WEBP", quality=quality, method=4)
         else:

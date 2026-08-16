@@ -29,6 +29,11 @@ def compress_video(
         mode=mode, target_bitrate_k=target_bitrate_k,
     )
     cmd[0] = ffmpeg_path
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    # NOTE: capture as bytes and decode with errors="replace" — ffmpeg emits
+    # UTF-8, but on Traditional-Chinese Windows the locale codec is cp950 and
+    # text=True would raise UnicodeDecodeError, killing the stderr reader
+    # thread and deadlocking the pipe (no output file produced).
+    result = subprocess.run(cmd, capture_output=True)
+    stderr = result.stderr.decode("utf-8", errors="replace")
     if result.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {result.stderr[-500:]}")
+        raise RuntimeError(f"ffmpeg failed: {stderr[-500:]}")

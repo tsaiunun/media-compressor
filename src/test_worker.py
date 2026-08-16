@@ -67,9 +67,10 @@ def test_video(src: Path, output_dir: Path, codec: str, log_cb) -> None:
                 mode=mode, target_bitrate_k=bitrate_k,
             )
             cmd[0] = ffmpeg_path
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            result = subprocess.run(cmd, capture_output=True, timeout=120)
             if result.returncode != 0:
-                log_cb(f"  {label}: FAILED ({result.stderr[-100:]})")
+                err = result.stderr.decode("utf-8", errors="replace")
+                log_cb(f"  {label}: FAILED ({err[-100:]})")
                 continue
             new_size = out.stat().st_size
             delta = new_size - orig_size
