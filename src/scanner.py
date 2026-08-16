@@ -9,6 +9,15 @@ from src.models import VIDEO_EXTS, IMAGE_EXTS, FileItem
 _BACKUP_DIR = "__backup__"
 _TEST_DIR = "__test_output__"
 _SKIP_DIRS = {_BACKUP_DIR, _TEST_DIR}
+# Temp files written by the pipeline during compression (e.g. 0004_tmp.png).
+# Orphans from interrupted runs must never be picked up as sources — they
+# collide with the live temp file of the same name.
+_TMP_MARKER = "_tmp"
+
+
+def _is_tmp(name: str) -> bool:
+    """True if the filename is one of our temp files (stem ends with _tmp)."""
+    return Path(name).stem.endswith(_TMP_MARKER)
 
 
 def _classify(suffix: str) -> str:
@@ -24,8 +33,10 @@ def scan_folder(root: Path, recursive: bool = True) -> list[FileItem]:
 
     - recursive=True walks all subdirectories; False only scans files
       directly in root.
-    - Directories named ``__backup__`` are skipped entirely.
+    - Directories named ``__backup__`` / ``__test_output__`` are skipped.
     - Hidden files (name starting with ".") are excluded.
+    - Temp files (stem ending with ``_tmp``, e.g. 0004_tmp.png) are
+      excluded — orphans from interrupted runs must never be re-processed.
     - Results are sorted by absolute path for determinism.
     """
     root = Path(root)
@@ -37,6 +48,8 @@ def scan_folder(root: Path, recursive: bool = True) -> list[FileItem]:
                 continue
             if entry.name.startswith("."):
                 continue
+            if _is_tmp(entry.name):
+                continue
             items.append(_make_item(entry))
     else:
         for dirpath, dirnames, filenames in os.walk(root):
@@ -44,6 +57,8 @@ def scan_folder(root: Path, recursive: bool = True) -> list[FileItem]:
             dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
             for name in filenames:
                 if name.startswith("."):
+                    continue
+                if _is_tmp(name):
                     continue
                 items.append(_make_item(Path(dirpath) / name))
 

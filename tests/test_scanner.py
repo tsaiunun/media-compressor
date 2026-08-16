@@ -61,6 +61,45 @@ def test_excludes_hidden(tmp_path):
     assert items[0].kind == "image"
 
 
+def test_excludes_tmp_files(tmp_path):
+    """Orphan temp files (0004_tmp.png) must never be picked up as sources —
+    they collide with the live temp file of the same name during parallel runs."""
+    root = tmp_path
+    _touch(root / "0004_tmp.png")
+    _touch(root / "0004.png")
+    _touch(root / "sub" / "0072_tmp.png")
+    _touch(root / "sub" / "0072.png")
+
+    items = scan_folder(root)
+
+    names = [item.path.name for item in items]
+    assert "0004_tmp.png" not in names
+    assert "0072_tmp.png" not in names
+    assert sorted(names) == ["0004.png", "0072.png"]
+
+
+def test_excludes_tmp_non_recursive(tmp_path):
+    root = tmp_path
+    _touch(root / "a_tmp.mp4")
+    _touch(root / "a.mp4")
+
+    items = scan_folder(root, recursive=False)
+
+    assert len(items) == 1
+    assert items[0].path.name == "a.mp4"
+
+
+def test_normal_file_with_tmp_in_middle_not_excluded(tmp_path):
+    """A file like my_tmp_photo.png (not our temp naming) must still be scanned."""
+    root = tmp_path
+    _touch(root / "my_tmp_photo.png")
+
+    items = scan_folder(root)
+
+    assert len(items) == 1
+    assert items[0].path.name == "my_tmp_photo.png"
+
+
 def test_unknown_type(tmp_path):
     root = tmp_path
     _touch(root / "notes.txt")
