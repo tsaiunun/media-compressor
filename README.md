@@ -52,6 +52,11 @@ powershell -ExecutionPolicy Bypass -File build_windows.ps1
 ```
 完成後在 `dist\MediaCompressor.exe`。（ffmpeg 仍需另外裝好並在 PATH。）
 
+> **注意：打包需要先安裝 Visual Studio Build Tools（含「使用 C++ 的桌面開發」工作負載）**，
+> 否則 PyInstaller 無法編譯 bootloader，會直接報錯。
+> 下載：https://visualstudio.microsoft.com/zh-hant/downloads/#build-tools-for-visual-studio-2022
+> 安裝時勾選「使用 C++ 的桌面開發」即可（不需要完整 VS IDE）。
+
 ---
 
 ## 使用方式
