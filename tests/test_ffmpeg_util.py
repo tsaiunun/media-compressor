@@ -1,0 +1,114 @@
+"""Tests for src.ffmpeg_util: find_ffmpeg, probe, build_video_cmd."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from src.ffmpeg_util import find_ffmpeg, probe, build_video_cmd
+
+
+# --- find_ffmpeg -------------------------------------------------------------
+
+def test_find_ffmpeg_found():
+    with mock.patch("src.ffmpeg_util.shutil.which", return_value="/usr/bin/ffmpeg"):
+        assert find_ffmpeg() == "/usr/bin/ffmpeg"
+
+
+def test_find_ffmpeg_not_found():
+    with mock.patch("src.ffmpeg_util.shutil.which", return_value=None):
+        assert find_ffmpeg() is None
+
+
+# --- build_video_cmd ---------------------------------------------------------
+
+def test_build_video_cmd_nvenc_h264():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="h264_nvenc", container="mp4", crf=23, audio_codec="aac",
+    )
+    assert "h264_nvenc" in cmd
+    assert "-cq" in cmd and "23" in cmd
+    assert "-c:a" in cmd and "copy" in cmd
+    assert "-movflags" in cmd and "+faststart" in cmd
+
+
+def test_build_video_cmd_x264():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="libx264", container="mp4", crf=23, audio_codec="aac",
+    )
+    assert "libx264" in cmd
+    assert "-crf" in cmd and "23" in cmd
+    assert "-cq" not in cmd
+
+
+def test_build_video_cmd_audio_reencode():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="h264_nvenc", container="mp4", crf=23, audio_codec="opus",
+    )
+    assert "-c:a" in cmd and "aac" in cmd
+    assert "copy" not in cmd
+
+
+def test_build_video_cmd_no_audio():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="h264_nvenc", container="mp4", crf=23, audio_codec=None,
+    )
+    assert "-an" in cmd
+
+
+def test_build_video_cmd_mkv_no_faststart():
+    cmd = build_video_cmd(
+        input=Path("in.mkv"), output=Path("out.mkv"),
+        codec="h264_nvenc", container="mkv", crf=23, audio_codec="aac",
+    )
+    assert "-movflags" not in cmd
+
+
+# --- probe -------------------------------------------------------------------
+
+def _fake_run(stdout: str, returncode: int = 0, stderr: str = ""):
+    m = mock.Mock()
+    m.returncode = returncode
+    m.stdout = stdout
+    m.stderr = stderr
+    return m
+
+
+def test_probe():
+    payload = {
+        "streams": [
+            {"codec_type": "video", "codec_name": "h264"},
+            {"codec_type": "audio", "codec_name": "aac"},
+        ]
+    }
+    with mock.patch("src.ffmpeg_util.subprocess.run",
+                    return_value=_fake_run(json.dumps(payload))):
+        result = probe(Path("in.mp4"))
+    assert result["audio_codec"] == "aac"
+    assert result["video_codec"] == "h264"
+
+
+def test_probe_no_audio():
+    payload = {
+        "streams": [
+            {"codec_type": "video", "codec_name": "h264"},
+        ]
+    }
+    with mock.patch("src.ffmpeg_util.subprocess.run",
+                    return_value=_fake_run(json.dumps(payload))):
+        result = probe(Path("in.mp4"))
+    assert result["audio_codec"] is None
+    assert result["video_codec"] == "h264"
+
+
+def test_probe_failure_raises():
+    with mock.patch("src.ffmpeg_util.subprocess.run",
+                    return_value=_fake_run("", returncode=1, stderr="boom")):
+        with pytest.raises(RuntimeError):
+            probe(Path("bad.mp4"))
