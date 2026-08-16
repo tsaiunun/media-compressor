@@ -20,7 +20,7 @@ def _make_items(tmp_path: Path) -> list[FileItem]:
 
 
 def _settings(**kw) -> Settings:
-    base = dict(video_codec="h264", container="keep", quality="balanced",
+    base = dict(video_codec="h264_nvenc", container="keep", quality="balanced",
                 image_out="keep", image_quality=85,
                 video_workers=2, image_workers=2, backup=False, recursive=True)
     base.update(kw)
@@ -46,8 +46,7 @@ def test_all_success(tmp_path):
     m = _mocks(tmp_path)
     with patch.multiple("src.pipeline", **m):
         result = run_pipeline(items, _settings(),
-                              progress_cb=MagicMock(), log_cb=MagicMock(),
-                              root=tmp_path)
+                              progress_cb=MagicMock(), log_cb=MagicMock())
     assert result["success"] == 4
     assert result["failed"] == 0
     assert result["failed_files"] == []
@@ -66,8 +65,7 @@ def test_single_failure(tmp_path):
     m = _mocks(tmp_path, compress_video=MagicMock(side_effect=_cv))
     with patch.multiple("src.pipeline", **m):
         result = run_pipeline(items, _settings(),
-                              progress_cb=MagicMock(), log_cb=MagicMock(),
-                              root=tmp_path)
+                              progress_cb=MagicMock(), log_cb=MagicMock())
     assert result["success"] == 1
     assert result["failed"] == 1
     assert result["failed_files"] == [str(v_bad)]
@@ -81,7 +79,7 @@ def test_progress_called(tmp_path):
     m = _mocks(tmp_path)
     with patch.multiple("src.pipeline", **m):
         run_pipeline(items, _settings(), progress_cb=progress,
-                     log_cb=MagicMock(), root=tmp_path)
+                     log_cb=MagicMock())
     assert progress.call_count == 2
     assert progress.call_args_list[-1].args == (2, 2)
 
@@ -92,7 +90,7 @@ def test_log_called(tmp_path):
     m = _mocks(tmp_path)
     with patch.multiple("src.pipeline", **m):
         run_pipeline(items, _settings(), progress_cb=MagicMock(),
-                     log_cb=log, root=tmp_path)
+                     log_cb=log)
     assert log.call_count >= 2
 
 
@@ -101,8 +99,7 @@ def test_backup_called(tmp_path):
     m = _mocks(tmp_path)
     with patch.multiple("src.pipeline", **m):
         run_pipeline(items, _settings(backup=True),
-                     progress_cb=MagicMock(), log_cb=MagicMock(),
-                     root=tmp_path)
+                     progress_cb=MagicMock(), log_cb=MagicMock())
     assert m["backup_file"].call_count == 4
 
 
@@ -111,8 +108,7 @@ def test_no_backup(tmp_path):
     m = _mocks(tmp_path)
     with patch.multiple("src.pipeline", **m):
         run_pipeline(items, _settings(backup=False),
-                     progress_cb=MagicMock(), log_cb=MagicMock(),
-                     root=tmp_path)
+                     progress_cb=MagicMock(), log_cb=MagicMock())
     assert m["backup_file"].call_count == 0
 
 
@@ -123,8 +119,34 @@ def test_mixed_types(tmp_path):
     m = _mocks(tmp_path)
     with patch.multiple("src.pipeline", **m):
         result = run_pipeline(items, _settings(),
-                              progress_cb=MagicMock(), log_cb=MagicMock(),
-                              root=tmp_path)
+                              progress_cb=MagicMock(), log_cb=MagicMock())
     assert result["success"] == 2
     assert m["compress_video"].call_count == 1
     assert m["compress_image"].call_count == 1
+
+
+def test_stats_present(tmp_path):
+    """Result should include a 'stats' list with per-format counts."""
+    items = _make_items(tmp_path)
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(),
+                              progress_cb=MagicMock(), log_cb=MagicMock())
+    assert "stats" in result
+    assert isinstance(result["stats"], list)
+    # 2 mp4 + 2 png, all "keep" -> action "壓縮"
+    stats = {(s["ext"], s["action"]): s["count"] for s in result["stats"]}
+    assert stats.get(("MP4", "壓縮")) == 2
+    assert stats.get(("PNG", "壓縮")) == 2
+
+
+def test_stats_conversion(tmp_path):
+    """Container change should show conversion in stats."""
+    v = tmp_path / "a.mov"; v.write_bytes(b"x")
+    items = [FileItem(v, "video", 1)]
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(container="mp4"),
+                              progress_cb=MagicMock(), log_cb=MagicMock())
+    stats = {(s["ext"], s["action"]): s["count"] for s in result["stats"]}
+    assert stats.get(("MOV", "壓縮並轉換為 MP4")) == 1

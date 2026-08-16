@@ -7,18 +7,17 @@ from pathlib import Path
 _BACKUP_DIR = "__backup__"
 
 
-def backup_file(src: Path, root: Path) -> Path:
-    """Back up ``src`` into ``root / __backup__`` mirroring its relative path.
+def backup_file(src: Path) -> Path:
+    """Back up ``src`` into a ``__backup__`` folder next to it.
 
-    - ``src``: the file to back up (absolute path).
-    - ``root``: the root folder that was scanned (absolute path).
-
-    The destination is ``root / __backup__ / <src relative to root>``. Parent
+    The destination is ``src.parent / __backup__ / <src.name>``. Parent
     directories are created as needed and the copy preserves metadata via
     ``shutil.copy2``. Returns the backup destination path.
+
+    Using the file's own parent (not an external root) makes this work even
+    when files span multiple drives / folders.
     """
-    rel = src.relative_to(root)
-    backup_dest = root / _BACKUP_DIR / rel
+    backup_dest = src.parent / _BACKUP_DIR / src.name
     backup_dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, backup_dest)
     return backup_dest

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -18,20 +19,26 @@ _DEFAULT_CRF = {"libx264": 23, "libx265": 24, "libsvtav1": 30}
 
 
 def run_pipeline(items: list[FileItem], settings: Settings,
-                 progress_cb: Callable, log_cb: Callable,
-                 root: Path) -> dict:
-    """Compress all items in parallel; return success/failure summary."""
+                 progress_cb: Callable, log_cb: Callable) -> dict:
+    """Compress all items in parallel; return success/failure summary + stats."""
     video_items = [i for i in items if i.kind == "video"]
     image_items = [i for i in items if i.kind == "image"]
     total = len(items)
 
     lock = threading.Lock()
     state = {"done": 0}
+    # Track per-format stats: key=(ext, action), value=count
+    stats_counter: Counter = Counter()
 
     def _tick() -> None:
         with lock:
             state["done"] += 1
             progress_cb(state["done"], total)
+
+    def _record_stat(item: FileItem, action: str) -> None:
+        ext = item.path.suffix.lstrip(".").upper()
+        with lock:
+            stats_counter[(ext, action)] += 1
 
     def _process_video(item: FileItem) -> None:
         item.status = "processing"
@@ -52,8 +59,15 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         compress_video(item.path, tmp_path, ffmpeg_path, settings.video_codec,
                        settings.container, crf, audio_codec)
         if settings.backup:
-            backup_file(item.path, root)
+            backup_file(item.path)
         replace_inplace(tmp_path, item.path, new_ext)
+
+        # Determine action description
+        if new_ext is None:
+            action = "壓縮"
+        else:
+            action = f"壓縮並轉換為 {new_ext.lstrip('.').upper()}"
+        _record_stat(item, action)
 
         item.status = "done"
         log_cb(f"OK: {item.path.name}")
@@ -76,8 +90,15 @@ def run_pipeline(items: list[FileItem], settings: Settings,
 
         compress_image(item.path, tmp_path, out_format, settings.image_quality)
         if settings.backup:
-            backup_file(item.path, root)
+            backup_file(item.path)
         replace_inplace(tmp_path, item.path, new_ext)
+
+        # Determine action description
+        if new_ext is None:
+            action = "壓縮"
+        else:
+            action = f"壓縮並轉換為 {new_ext.lstrip('.').upper()}"
+        _record_stat(item, action)
 
         item.status = "done"
         log_cb(f"OK: {item.path.name}")
@@ -99,8 +120,17 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             f.result()
 
     failed_items = [i for i in items if i.status == "failed"]
+
+    # Build stats list: [(ext, action, count), ...] sorted by count desc
+    stats = [
+        {"ext": ext, "action": action, "count": count}
+        for (ext, action), count in sorted(
+            stats_counter.items(), key=lambda x: -x[1])
+    ]
+
     return {
         "success": total - len(failed_items),
         "failed": len(failed_items),
         "failed_files": [str(i.path) for i in failed_items],
+        "stats": stats,
     }

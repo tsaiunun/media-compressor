@@ -78,11 +78,10 @@ class _WorkerThread(QThread):
     log_signal = Signal(str)
     result_signal = Signal(dict)
 
-    def __init__(self, items: list[FileItem], settings, root: Path, parent=None):
+    def __init__(self, items: list[FileItem], settings, parent=None):
         super().__init__(parent)
         self._items = items
         self._settings = settings
-        self._root = root
 
     def run(self) -> None:
         result = run_pipeline(
@@ -90,7 +89,6 @@ class _WorkerThread(QThread):
             self._settings,
             progress_cb=lambda done, total: self.progress_signal.emit(done, total),
             log_cb=lambda msg: self.log_signal.emit(msg),
-            root=self._root,
         )
         self.result_signal.emit(result)
 
@@ -158,7 +156,7 @@ class MainWindow(QMainWindow):
 
         self.compress_button.setEnabled(False)
         self.progress_bar.setValue(0)
-        self._worker = _WorkerThread(items, settings, self._root, self)
+        self._worker = _WorkerThread(items, settings, self)
         self._worker.progress_signal.connect(self._on_progress)
         self._worker.log_signal.connect(self.log_view.append_log)
         self._worker.result_signal.connect(self._on_done)
@@ -171,7 +169,16 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, result: dict) -> None:
         self.compress_button.setEnabled(True)
-        message = f"Success: {result['success']}\nFailed: {result['failed']}"
+        lines = [f"成功: {result['success']}  失敗: {result['failed']}"]
+        if result.get("stats"):
+            lines.append("")
+            lines.append("─" * 30)
+            for s in result["stats"]:
+                lines.append(f"{s['count']:>5} {s['ext']}s  {s['action']}")
         if result["failed"] > 0:
-            message += "\n\nFailed files:\n" + "\n".join(result["failed_files"])
-        QMessageBox.information(self, "Done", message)
+            lines.append("")
+            lines.append(f"失敗檔案 ({result['failed']}):")
+            lines.extend(f"  {p}" for p in result["failed_files"][:20])
+            if result["failed"] > 20:
+                lines.append(f"  ... 及另外 {result['failed'] - 20} 個")
+        QMessageBox.information(self, "完成", "\n".join(lines))
