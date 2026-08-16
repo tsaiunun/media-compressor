@@ -112,7 +112,19 @@ def test_image(src: Path, output_dir: Path, strength: int, log_cb) -> None:
     # Test a range of strengths so the user can compare size vs quality.
     if src.suffix.lower() == ".png":
         log_cb("-" * 50)
-        log_cb("PNG lossy (quantized) — 各強度比較:")
+        log_cb("PNG 壓縮比較 (0=無損 / 1-9=有損):")
+        # 先測無損基準
+        base = output_dir / "test_png_lossless.png"
+        try:
+            compress_image(src, base, "png", 90, png_lossy=0)
+            new_size = base.stat().st_size
+            delta = new_size - orig_size
+            pct = (delta / orig_size * 100) if orig_size else 0
+            sign = "+" if delta > 0 else ""
+            log_cb(f"  0 (無損)        {new_size:>10} B  ({sign}{pct:.1f}%)")
+        except Exception as e:
+            log_cb(f"  0 (無損): ERROR ({e})")
+        # 再測各強度有損
         for s in (1, 3, 5, 7, 9):
             out = output_dir / f"test_png_lossy_s{s}.png"
             try:
@@ -121,9 +133,9 @@ def test_image(src: Path, output_dir: Path, strength: int, log_cb) -> None:
                 delta = new_size - orig_size
                 pct = (delta / orig_size * 100) if orig_size else 0
                 sign = "+" if delta > 0 else ""
-                log_cb(f"  strength {s:<15} {_fmt_size(new_size):>10}  ({sign}{pct:.1f}%)")
+                log_cb(f"  {s} (有損)         {new_size:>10} B  ({sign}{pct:.1f}%)")
             except Exception as e:
-                log_cb(f"  strength {s}: ERROR ({e})")
+                log_cb(f"  {s} (有損): ERROR ({e})")
 
     log_cb("-" * 50)
     log_cb(f"Output dir: {output_dir}")

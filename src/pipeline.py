@@ -49,6 +49,8 @@ def run_pipeline(items: list[FileItem], settings: Settings,
     state = {"done": 0, "saved_bytes": 0}
     # Track per-format stats: key=(ext, action), value=count
     stats_counter: Counter = Counter()
+    # Track saved bytes per extension: ext -> saved bytes
+    saved_by_ext: Counter = Counter()
 
     def _cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
@@ -72,8 +74,11 @@ def run_pipeline(items: list[FileItem], settings: Settings,
 
         # Record savings
         saved = orig_size - new_size
+        ext = item.path.suffix.lstrip(".").upper()
         with lock:
             state["saved_bytes"] += saved
+            if saved > 0:
+                saved_by_ext[ext] += saved
 
         # Determine action description
         if new_ext is None:
@@ -203,6 +208,12 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             stats_counter.items(), key=lambda x: -x[1])
     ]
 
+    # Per-format savings, sorted by bytes saved (desc).
+    saved_by_ext_list = [
+        {"ext": ext, "saved": n}
+        for ext, n in sorted(saved_by_ext.items(), key=lambda x: -x[1])
+    ]
+
     return {
         "success": total - len(failed_items) - len(skipped_items)
                     - len(cancelled_items),
@@ -212,5 +223,6 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         "failed_files": [str(i.path) for i in failed_items],
         "stats": stats,
         "saved_bytes": state["saved_bytes"],
+        "saved_by_ext": saved_by_ext_list,
         "elapsed": elapsed,
     }

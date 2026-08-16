@@ -119,14 +119,15 @@ class SettingsPanel(QWidget):
             lambda v: self.image_quality_label.setText(str(v))
         )
 
-        # PNG lossy strength: 0 = lossless, 1-9 = quantize (lossy).
+        # PNG lossy strength: 0 = 無損, 1-9 = 有損強度.
         self.png_lossy_strength_spin = QSpinBox()
         self.png_lossy_strength_spin.setRange(0, 9)
         self.png_lossy_strength_spin.setValue(0)
-        self.png_lossy_strength_spin.setSuffix("  (0=off)")
+        self.png_lossy_strength_spin.setSuffix("  (0=無損)")
         self.png_lossy_strength_spin.setToolTip(
-            "0 = lossless PNG. 1-9 = lossy (quantize to fewer colors); "
-            "higher = smaller file but more color banding."
+            "0 = 無損（不壓縮，保留全部顏色，檔案不會變小）\n"
+            "1-9 = 有損壓縮（量化顏色）：數字越大檔案越小、但顏色越糊\n"
+            "  1 = 最輕（256色）  5 = 中等（64色）  9 = 最狠（16色）"
         )
 
         # --- Workers / options ---
@@ -176,7 +177,7 @@ class SettingsPanel(QWidget):
         form.addRow(_section_header("Image"))
         form.addRow("Image output", self.image_out_combo)
         form.addRow("Image quality", slider_row)
-        form.addRow("PNG lossy strength", self.png_lossy_strength_spin)
+        form.addRow("PNG 壓縮 (0=無損 / 1-9=有損)", self.png_lossy_strength_spin)
         form.addRow("Video workers", self.video_workers_spin)
         form.addRow("Image workers", self.image_workers_spin)
         form.addRow(self.backup_check)

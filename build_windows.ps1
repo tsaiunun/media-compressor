@@ -36,13 +36,17 @@ if ($null -eq $ffmpeg) {
 
 # 6. Build with PyInstaller
 Write-Host "Building with PyInstaller..." -ForegroundColor Yellow
+$iconArg = @()
+if (Test-Path "icon.ico") {
+    $iconArg = @("--icon", "icon.ico")
+}
 & $venv_python -m PyInstaller `
     --noconfirm `
     --clean `
     --windowed `
     --onefile `
     --name "MediaCompressor" `
-    --icon "icon.ico" `
+    $iconArg `
     main.py
 
 if ($LASTEXITCODE -ne 0) {

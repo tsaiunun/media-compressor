@@ -41,6 +41,17 @@ def _classify_file(path: Path) -> FileItem:
     return FileItem(path=path.resolve(), kind=kind, size=path.stat().st_size)
 
 
+def _fmt_size(nbytes: int) -> str:
+    """Format bytes as human-readable string."""
+    if nbytes >= 1024 ** 3:
+        return f"{nbytes / 1024 ** 3:.2f} GB"
+    elif nbytes >= 1024 ** 2:
+        return f"{nbytes / 1024 ** 2:.1f} MB"
+    elif nbytes >= 1024:
+        return f"{nbytes / 1024:.1f} KB"
+    return f"{nbytes} B"
+
+
 class DropArea(QFrame):
     """Dashed-border drop target for folders or files."""
 
@@ -277,16 +288,17 @@ class MainWindow(QMainWindow):
         ]
         if elapsed > 0:
             lines.append(f"耗時: {elapsed:.1f} 秒")
-        # Saved space
+        # Saved space (total)
         saved = result.get("saved_bytes", 0)
         if saved > 0:
-            if saved >= 1024 ** 3:
-                saved_str = f"{saved / 1024 ** 3:.2f} GB"
-            elif saved >= 1024 ** 2:
-                saved_str = f"{saved / 1024 ** 2:.1f} MB"
-            else:
-                saved_str = f"{saved / 1024:.1f} KB"
-            lines.append(f"節省空間: {saved_str}")
+            lines.append(f"節省空間: {_fmt_size(saved)}")
+        # Per-format savings (mp4 省多少 / png 省多少 …)
+        saved_by_ext = result.get("saved_by_ext", [])
+        if saved_by_ext:
+            lines.append("")
+            lines.append("各格式節省:")
+            for s in saved_by_ext:
+                lines.append(f"  {s['ext']:<6} {_fmt_size(s['saved'])}")
         if result.get("stats"):
             lines.append("")
             lines.append("─" * 30)

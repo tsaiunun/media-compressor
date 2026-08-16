@@ -188,3 +188,23 @@ def test_remove_metadata_passed(tmp_path):
         run_pipeline(items, _settings(remove_metadata=True),
                      progress_cb=MagicMock(), log_cb=MagicMock())
     assert m["compress_image"].call_args.kwargs.get("remove_metadata") is True
+
+
+def test_saved_by_ext(tmp_path):
+    """Result should include per-format savings (mp4 省多少 / png 省多少)."""
+    # 2 影片（各 1000B 原檔，壓成 100B）+ 2 圖片（各 500B，壓成 50B）
+    v1 = tmp_path / "a.mp4"; v1.write_bytes(b"x" * 1000)
+    v2 = tmp_path / "b.mp4"; v2.write_bytes(b"x" * 1000)
+    i1 = tmp_path / "c.png"; i1.write_bytes(b"x" * 500)
+    i2 = tmp_path / "d.png"; i2.write_bytes(b"x" * 500)
+    items = [FileItem(v1, "video", 1000), FileItem(v2, "video", 1000),
+             FileItem(i1, "image", 500), FileItem(i2, "image", 500)]
+    m = _mocks(tmp_path)  # mock 寫 100B 輸出
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(),
+                              progress_cb=MagicMock(), log_cb=MagicMock())
+    by_ext = {s["ext"]: s["saved"] for s in result["saved_by_ext"]}
+    # 每個影片省 900B → MP4 共 1800B；每個圖片省 400B → PNG 共 800B
+    assert by_ext["MP4"] == 1800
+    assert by_ext["PNG"] == 800
+    assert result["saved_bytes"] == 2600
