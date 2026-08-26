@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from src.models import FileItem, Settings
-from src.pipeline import run_pipeline
+from src.pipeline import delete_backups, run_pipeline, verify_files
 
 
 def _make_items(tmp_path: Path) -> list[FileItem]:
@@ -42,7 +42,7 @@ def _mocks(tmp_path: Path, **mock_kw) -> dict:
         compress_video=MagicMock(side_effect=_fake_compress_video),
         compress_image=MagicMock(side_effect=_fake_compress_image),
         backup_file=MagicMock(return_value=tmp_path / "backup" / "x.bak"),
-        replace_inplace=MagicMock(side_effect=lambda tmp, dest, new_ext=None: dest),
+        replace_inplace=MagicMock(side_effect=lambda tmp, dest, new_ext=None, new_name=None: dest),
     )
     m.update(mock_kw)
     return m
@@ -208,3 +208,113 @@ def test_saved_by_ext(tmp_path):
     assert by_ext["MP4"] == 1800
     assert by_ext["PNG"] == 800
     assert result["saved_bytes"] == 2600
+
+
+# -- output template ----------------------------------------------------------
+
+def _fake_replace(tmp, dest, new_ext=None, new_name=None):
+    """A replace_inplace mock that actually moves the file, so item.path
+    updates are observable."""
+    if new_name is not None:
+        dest.rename(dest.parent / new_name)
+        return dest.parent / new_name
+    if new_ext is not None:
+        dest.rename(dest.with_suffix(new_ext))
+        return dest.with_suffix(new_ext)
+    return dest
+
+
+def test_output_template_applied(tmp_path):
+    """output_template renames the output via {stem}/{ext} placeholders."""
+    v = tmp_path / "a.mp4"; v.write_bytes(b"x")
+    img = tmp_path / "c.png"; img.write_bytes(b"x")
+    items = [FileItem(v, "video", 1), FileItem(img, "image", 1)]
+    m = _mocks(tmp_path)
+    m["replace_inplace"] = MagicMock(side_effect=_fake_replace)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(output_template="{stem}_small.{ext}"),
+                     progress_cb=MagicMock(), log_cb=MagicMock())
+    assert items[0].path == tmp_path / "a_small.mp4"
+    assert items[1].path == tmp_path / "c_small.png"
+    assert (tmp_path / "a_small.mp4").exists()
+    assert (tmp_path / "c_small.png").exists()
+
+
+def test_output_template_empty_keeps_name(tmp_path):
+    v = tmp_path / "a.mov"; v.write_bytes(b"x")
+    items = [FileItem(v, "video", 1)]
+    m = _mocks(tmp_path)
+    m["replace_inplace"] = MagicMock(side_effect=_fake_replace)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(container="mp4"),
+                     progress_cb=MagicMock(), log_cb=MagicMock())
+    # No template: default naming (stem + new extension)
+    assert items[0].path == tmp_path / "a.mp4"
+
+
+# -- custom CRF ---------------------------------------------------------------
+
+def test_custom_crf_overrides_preset(tmp_path):
+    v = tmp_path / "a.mp4"; v.write_bytes(b"x")
+    items = [FileItem(v, "video", 1)]
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        run_pipeline(items, _settings(custom_crf_enabled=True, custom_crf=31),
+                     progress_cb=MagicMock(), log_cb=MagicMock())
+    assert m["compress_video"].call_args.args[5] == 31  # crf position
+
+
+def test_custom_crf_disabled_uses_preset(tmp_path):
+    v = tmp_path / "a.mp4"; v.write_bytes(b"x")
+    items = [FileItem(v, "video", 1)]
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        # balanced preset for h264_nvenc -> codec_key "h264" -> crf 23
+        run_pipeline(items, _settings(custom_crf_enabled=False, custom_crf=31),
+                     progress_cb=MagicMock(), log_cb=MagicMock())
+    assert m["compress_video"].call_args.args[5] == 23
+
+
+# -- verify_files / delete_backups --------------------------------------------
+
+def test_verify_files_all_present(tmp_path):
+    a = tmp_path / "a.mp4"; a.write_bytes(b"x")
+    b = tmp_path / "b.png"; b.write_bytes(b"x")
+    items = [FileItem(a, "video", 1), FileItem(b, "image", 1)]
+    v = verify_files(items)
+    assert v == {"start": 2, "end": 2, "missing": []}
+
+
+def test_verify_files_missing(tmp_path):
+    a = tmp_path / "a.mp4"; a.write_bytes(b"x")
+    b = tmp_path / "b.png"  # never created
+    items = [FileItem(a, "video", 1), FileItem(b, "image", 1)]
+    v = verify_files(items)
+    assert v["start"] == 2
+    assert v["end"] == 1
+    assert v["missing"] == [str(b)]
+
+
+def test_delete_backups(tmp_path):
+    a = tmp_path / "a.mp4"; a.write_bytes(b"x")
+    b = tmp_path / "sub" / "b.png"; b.parent.mkdir()
+    b.write_bytes(b"x")
+    bak1 = tmp_path / "__backup__"; bak1.mkdir()
+    (bak1 / "a.mp4").write_bytes(b"orig")
+    bak2 = b.parent / "__backup__"; bak2.mkdir()
+    (bak2 / "b.png").write_bytes(b"orig")
+    items = [FileItem(a, "video", 1), FileItem(b, "image", 1)]
+
+    deleted = delete_backups(items)
+
+    assert sorted(p.name for p in deleted) == ["__backup__", "__backup__"]
+    assert not bak1.exists()
+    assert not bak2.exists()
+    assert a.exists() and b.exists()  # originals untouched
+
+
+def test_delete_backups_no_backup_dir(tmp_path):
+    a = tmp_path / "a.mp4"; a.write_bytes(b"x")
+    items = [FileItem(a, "video", 1)]
+    assert delete_backups(items) == []
+    assert a.exists()

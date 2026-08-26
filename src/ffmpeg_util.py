@@ -80,11 +80,17 @@ def build_video_cmd(
     audio_codec: str | None,
     mode: str = "crf",
     target_bitrate_k: int | None = None,
+    preset: str = "medium",
+    audio_bitrate: int = 192,
+    max_height: int = 0,
 ) -> list[str]:
     """Build the ffmpeg command list for transcoding a video file.
 
     mode: "crf" (quality-based) or "bitrate" (target bitrate).
     target_bitrate_k: target video bitrate in kbps (only for bitrate mode).
+    preset: x264/x265 speed preset (ultrafast..veryslow); ignored for NVENC.
+    audio_bitrate: audio bitrate in kbps when the audio must be re-encoded.
+    max_height: 0 = no limit; otherwise scale down (never up) to this height.
     """
     cmd = ["ffmpeg", "-y"]
     # CUDA hwaccel decode only for NVENC codecs: CPU codecs must work on
@@ -106,7 +112,7 @@ def build_video_cmd(
                 "-preset", "p4",
             ]
         elif codec in _CPU:
-            encoder, preset = _CPU[codec]
+            encoder, _default_preset = _CPU[codec]
             cmd += [
                 "-c:v", encoder,
                 "-b:v", f"{target_bitrate_k}k",
@@ -125,7 +131,7 @@ def build_video_cmd(
                 "-preset", "p4",
             ]
         elif codec in _CPU:
-            encoder, preset = _CPU[codec]
+            encoder, _default_preset = _CPU[codec]
             cmd += ["-c:v", encoder, "-crf", str(crf), "-preset", preset]
         else:
             raise ValueError(f"Unsupported video codec: {codec}")
@@ -139,10 +145,16 @@ def build_video_cmd(
     elif audio_codec in SUPPORTED_AUDIO.get(target_container, set()):
         cmd += ["-c:a", "copy"]
     else:
-        cmd += ["-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-c:a", "aac", "-b:a", f"{audio_bitrate}k"]
 
     # Map first video + optional audio stream.
     cmd += ["-map", "0:v:0", "-map", "0:a?"]
+
+    # Optional downscale (never upscale): height = min(source, max_height),
+    # width auto (kept even). The comma in min() must be escaped for the
+    # filtergraph parser.
+    if max_height and max_height > 0:
+        cmd += ["-vf", f"scale=-2:min(ih\,{max_height})"]
 
     # Container-specific flags.
     if target_container in ("mp4", "mov"):

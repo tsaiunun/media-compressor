@@ -140,7 +140,7 @@ class SettingsPanel(QWidget):
         self.image_workers_spin.setValue(16)
 
         self.backup_check = QCheckBox("Backup originals to __backup__/")
-        self.backup_check.setChecked(True)
+        self.backup_check.setChecked(False)
 
         self.recursive_check = QCheckBox("Scan subdirectories")
         self.recursive_check.setChecked(True)
@@ -149,7 +149,64 @@ class SettingsPanel(QWidget):
         self.skip_larger_check.setChecked(True)
 
         self.remove_metadata_check = QCheckBox("Strip image metadata (EXIF/XMP)")
-        self.remove_metadata_check.setChecked(True)
+        self.remove_metadata_check.setChecked(False)
+
+        # --- Custom output name ---
+        self.output_template_edit = QLineEdit()
+        self.output_template_edit.setPlaceholderText(
+            "e.g. {stem}_compressed.{ext}  (empty = keep original name)")
+        self.output_template_edit.setToolTip(
+            "Template for the output file name. Placeholders:\n"
+            "  {stem} = original file name without extension\n"
+            "  {ext}  = output extension (without dot)\n"
+            "Example: {stem}_compressed.{ext}  ->  photo_compressed.jpg\n"
+            "Empty = keep the original name (only the extension may change)."
+        )
+
+        # --- Fine video tuning ---
+        # Custom CRF: checkbox + spinbox on one row.
+        self.custom_crf_check = QCheckBox("Custom CRF")
+        self.custom_crf_spin = QSpinBox()
+        self.custom_crf_spin.setRange(0, 63)
+        self.custom_crf_spin.setValue(23)
+        self.custom_crf_spin.setEnabled(False)
+        self.custom_crf_check.toggled.connect(self.custom_crf_spin.setEnabled)
+        self.custom_crf_row = QWidget()
+        crf_layout = QHBoxLayout(self.custom_crf_row)
+        crf_layout.setContentsMargins(0, 0, 0, 0)
+        crf_layout.addWidget(self.custom_crf_check)
+        crf_layout.addWidget(self.custom_crf_spin)
+        crf_layout.addStretch(1)
+        self.custom_crf_row.setToolTip(
+            "Override the quality preset with your own CRF value "
+            "(lower = better quality / bigger file).")
+
+        self.preset_combo = QComboBox()
+        for name in ("ultrafast", "superfast", "veryfast", "faster", "fast",
+                     "medium", "slower", "slow", "veryslow"):
+            self.preset_combo.addItem(name)
+        self.preset_combo.setCurrentText("medium")
+        self.preset_combo.setToolTip(
+            "x264/x265 speed preset (CPU codecs only). "
+            "Faster = quicker but bigger file; slower = smaller file.")
+
+        self.audio_bitrate_spin = QSpinBox()
+        self.audio_bitrate_spin.setRange(32, 512)
+        self.audio_bitrate_spin.setValue(192)
+        self.audio_bitrate_spin.setSuffix(" kbps")
+        self.audio_bitrate_spin.setSingleStep(32)
+        self.audio_bitrate_spin.setToolTip(
+            "Audio bitrate used when the audio must be re-encoded "
+            "(e.g. opus in mp4). Copied audio is unaffected.")
+
+        self.max_height_spin = QSpinBox()
+        self.max_height_spin.setRange(0, 2160)
+        self.max_height_spin.setValue(0)
+        self.max_height_spin.setSingleStep(144)
+        self.max_height_spin.setSuffix(" px")
+        self.max_height_spin.setToolTip(
+            "Scale the video down to this height (width keeps aspect "
+            "ratio). 0 = no limit. Never upscales.")
 
         # --- Filters (applied when files are loaded) ---
         self.include_video_check = QCheckBox("Include videos")
@@ -172,12 +229,18 @@ class SettingsPanel(QWidget):
         form.addRow("Container", self.container_combo)
         form.addRow("Mode", self.mode_combo)
         form.addRow("Quality preset", self.quality_combo)
+        form.addRow("Custom CRF", self.custom_crf_row)
+        form.addRow("Encoder preset", self.preset_combo)
         form.addRow("Target bitrate", self.target_bitrate_spin)
         form.addRow("Percent of original", self.target_percent_spin)
+        form.addRow("Audio bitrate", self.audio_bitrate_spin)
+        form.addRow("Max height", self.max_height_spin)
         form.addRow(_section_header("Image"))
         form.addRow("Image output", self.image_out_combo)
         form.addRow("Image quality", slider_row)
         form.addRow("PNG 壓縮 (0=無損 / 1-9=有損)", self.png_lossy_strength_spin)
+        form.addRow(_section_header("Output"))
+        form.addRow("Output name template", self.output_template_edit)
         form.addRow("Video workers", self.video_workers_spin)
         form.addRow("Image workers", self.image_workers_spin)
         form.addRow(self.backup_check)
@@ -206,9 +269,15 @@ class SettingsPanel(QWidget):
             mode=self.mode_combo.currentData(),
             target_bitrate=self.target_bitrate_spin.value(),
             target_percent=self.target_percent_spin.value(),
+            custom_crf_enabled=self.custom_crf_check.isChecked(),
+            custom_crf=self.custom_crf_spin.value(),
+            encoder_preset=self.preset_combo.currentText(),
+            audio_bitrate=self.audio_bitrate_spin.value(),
+            max_height=self.max_height_spin.value(),
             image_out=self.image_out_combo.currentData(),
             image_quality=self.image_quality_slider.value(),
             png_lossy=self.png_lossy_strength_spin.value(),
+            output_template=self.output_template_edit.text().strip(),
             video_workers=self.video_workers_spin.value(),
             image_workers=self.image_workers_spin.value(),
             backup=self.backup_check.isChecked(),

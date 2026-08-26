@@ -324,6 +324,30 @@ def test_video_case_only_windows_sim(tmp_path):
     assert any(l.startswith("OK: CLIP.mp4") for l in logs)
 
 
+def test_output_template_real_files(tmp_path):
+    """S13: output_template renames the real compressed outputs."""
+    v = tmp_path / "clip.mp4"
+    make_video(v)
+    img = tmp_path / "photo.png"
+    make_image(img, "PNG")
+    items = [item_for(v, "video"), item_for(img, "image")]
+
+    result, logs = run_quiet(items, base_settings(
+        container="mp4", image_out="jpg",
+        output_template="{stem}_small.{ext}"))
+
+    assert result["success"] == 2 and result["failed"] == 0
+    assert (tmp_path / "clip_small.mp4").exists()
+    assert_valid_video(tmp_path / "clip_small.mp4")
+    assert (tmp_path / "photo_small.jpg").exists()
+    assert_valid_image(tmp_path / "photo_small.jpg", "JPEG")
+    assert not v.exists() and not img.exists()
+    assert items[0].path == tmp_path / "clip_small.mp4"
+    assert items[1].path == tmp_path / "photo_small.jpg"
+    assert_no_tmp_leftovers(tmp_path)
+    assert any(l.startswith("OK: clip_small.mp4") for l in logs)
+
+
 def test_mixed_parallel_batch(tmp_path):
     """S10: 4 files at once (2 videos, 2 images), mixed case variants.
     Concurrency smoke test: every file must end up correct."""

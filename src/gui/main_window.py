@@ -24,7 +24,7 @@ from src.gui.file_table import FileTable
 from src.gui.log_view import LogView
 from src.gui.settings_panel import SettingsPanel
 from src.models import IMAGE_EXTS, VIDEO_EXTS, FileItem
-from src.pipeline import run_pipeline
+from src.pipeline import delete_backups, run_pipeline, verify_files
 from src.scanner import scan_folder
 from src.test_worker import test_video, test_image
 
@@ -280,6 +280,29 @@ class MainWindow(QMainWindow):
         self.test_button.setEnabled(True)
         self.cancel_button.setEnabled(False)
         elapsed = result.get("elapsed", 0)
+
+        # File verification: count at start vs. count at end. If files are
+        # missing, list them and let the user decide about the backups:
+        # OK = delete backups, KEEP = keep them (for restoring).
+        items = self.file_table.get_items()
+        v = verify_files(items)
+        if v["missing"]:
+            miss_lines = [
+                f"檔案驗證失敗：開始 {v['start']} 個檔案，結束 {v['end']} 個檔案。",
+                "缺少的檔案：",
+            ]
+            miss_lines.extend(f"  {p}" for p in v["missing"])
+            box = QMessageBox(self)
+            box.setWindowTitle("檔案驗證")
+            box.setText("\n".join(miss_lines))
+            ok_btn = box.addButton(
+                "OK (刪除備份)", QMessageBox.ButtonRole.AcceptRole)
+            keep_btn = box.addButton(
+                "KEEP (保留備份)", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() == ok_btn:
+                delete_backups(items)
+
         lines = [
             f"成功: {result['success']}  "
             f"跳過: {result.get('skipped', 0)}  "
@@ -299,6 +322,11 @@ class MainWindow(QMainWindow):
             lines.append("各格式節省:")
             for s in saved_by_ext:
                 lines.append(f"  {s['ext']:<6} {_fmt_size(s['saved'])}")
+        if v["missing"]:
+            lines.append(f"檔案驗證: {v['end']}/{v['start']} 失敗 "
+                         f"(缺 {len(v['missing'])} 個)")
+        else:
+            lines.append(f"檔案驗證: {v['start']}/{v['start']} 通過")
         if result.get("stats"):
             lines.append("")
             lines.append("─" * 30)

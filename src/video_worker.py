@@ -17,6 +17,9 @@ def compress_video(
     audio_codec: str | None,
     mode: str = "crf",
     target_bitrate_k: int | None = None,
+    preset: str = "medium",
+    audio_bitrate: int = 192,
+    max_height: int = 0,
 ) -> None:
     """Transcode ``src`` to ``dst`` using ffmpeg.
 
@@ -27,6 +30,7 @@ def compress_video(
     cmd = build_video_cmd(
         src, dst, codec, container, crf, audio_codec,
         mode=mode, target_bitrate_k=target_bitrate_k,
+        preset=preset, audio_bitrate=audio_bitrate, max_height=max_height,
     )
     cmd[0] = ffmpeg_path
     # NOTE: capture as bytes and decode with errors="replace" — ffmpeg emits

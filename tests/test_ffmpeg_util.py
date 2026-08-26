@@ -74,6 +74,56 @@ def test_build_video_cmd_mkv_no_faststart():
     assert "-movflags" not in cmd
 
 
+def test_build_video_cmd_custom_preset():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="libx264", container="mp4", crf=23, audio_codec="aac",
+        preset="veryfast",
+    )
+    i = cmd.index("-preset")
+    assert cmd[i + 1] == "veryfast"
+
+
+def test_build_video_cmd_nvenc_ignores_preset():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="h264_nvenc", container="mp4", crf=23, audio_codec="aac",
+        preset="veryfast",
+    )
+    i = cmd.index("-preset")
+    assert cmd[i + 1] == "p4"  # NVENC keeps its own preset
+
+
+def test_build_video_cmd_audio_bitrate():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="libx264", container="mp4", crf=23, audio_codec="opus",
+        audio_bitrate=128,
+    )
+    i = cmd.index("-b:a")
+    assert cmd[i + 1] == "128k"
+
+
+def test_build_video_cmd_max_height():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="libx264", container="mp4", crf=23, audio_codec="aac",
+        max_height=1080,
+    )
+    i = cmd.index("-vf")
+    # min(ih,1080) with escaped comma: never upscales, width auto/even.
+    assert cmd[i + 1] == r"scale=-2:min(ih\,1080)"
+
+
+def test_build_video_cmd_no_max_height():
+    cmd = build_video_cmd(
+        input=Path("in.mp4"), output=Path("out.mp4"),
+        codec="libx264", container="mp4", crf=23, audio_codec="aac",
+        max_height=0,
+    )
+    assert "-vf" not in cmd
+
+
 # --- probe -------------------------------------------------------------------
 
 def _fake_run(stdout: bytes, returncode: int = 0, stderr: bytes = b""):

@@ -24,13 +24,19 @@ def _is_same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def replace_inplace(tmp: Path, dest: Path, new_ext: str | None = None) -> Path:
+def replace_inplace(tmp: Path, dest: Path, new_ext: str | None = None,
+                    new_name: str | None = None) -> Path:
     """Atomically replace ``dest`` with ``tmp``.
 
-    - new_ext is None: os.replace(tmp, dest); returns dest.
-    - new_ext is not None: os.replace(tmp, dest.with_suffix(new_ext)),
-      then removes the original dest; returns the new path.
-    - If new_ext equals dest's extension (exactly, or up to case on a
+    - new_ext is None and new_name is None: os.replace(tmp, dest);
+      returns dest.
+    - new_name is not None: the file is moved to dest.parent / new_name
+      (custom output name, e.g. from a filename template); new_ext is
+      ignored. Returns the new path.
+    - new_ext is not None (and new_name is None): os.replace(tmp,
+      dest.with_suffix(new_ext)), then removes the original dest; returns
+      the new path.
+    - If the final name equals dest's name (exactly, or up to case on a
       case-insensitive filesystem such as Windows), the two names are the
       SAME file. Replacing tmp onto the new name and then unlinking dest
       would delete the just-compressed result. In that case the original
@@ -41,10 +47,13 @@ def replace_inplace(tmp: Path, dest: Path, new_ext: str | None = None) -> Path:
       file's content is always preserved (possibly under the new name).
     """
     try:
-        if new_ext is None:
+        if new_name is not None:
+            new_path = dest.parent / new_name
+        elif new_ext is not None:
+            new_path = dest.with_suffix(new_ext)
+        else:
             os.replace(tmp, dest)
             return dest
-        new_path = dest.with_suffix(new_ext)
         if _is_same_file(dest, new_path):
             # Same file on this filesystem (e.g. .mp4 -> .mp4 anywhere,
             # or .MP4 -> .mp4 on Windows). Never unlink here.

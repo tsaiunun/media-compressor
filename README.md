@@ -16,12 +16,15 @@
   - `Quality (CRF)`：畫質優先（不一定變小）
   - `Target bitrate`：指定目標碼率（Mbps），**保證比原檔小**
   - `Percent of original`：自動偵測原碼率，壓到原檔的 X%
+- **影片精細調整**：自訂 CRF（勾 Custom CRF 直接輸入 0-63）、x264/x265 編碼 preset（ultrafast~veryslow）、音訊 bitrate（32-512 kbps）、最大解析度（只縮小不放大，0=不限）。
+- **自訂輸出檔名**：Output name template 用 `{stem}`（原檔名）/`{ext}`（輸出副檔名）佔位，例如 `{stem}_compressed.{ext}` → `photo_compressed.jpg`；留空 = 保留原檔名。
 - **圖片 16 路 CPU 並行**（Pillow）：
   - 可轉 JPG / PNG / WebP
   - **PNG 無損 / 有損可調**（詳見下方「PNG 壓縮設定」）
-  - 可移除圖片 metadata（EXIF / XMP / PNG tEXt，例如 gallery-dl 抓來的 artist、source 資訊）
+  - 可移除圖片 metadata（EXIF / XMP / PNG tEXt，例如 gallery-dl 抓來的 artist、source 資訊；預設關）
 - **變大不替換**（預設開）：壓縮結果如果沒有比原檔小，自動跳過、保留原檔，不會把檔案弄大。
-- **備份開關**（預設開）：替換前把原檔複製到 `__backup__/`，可反悔。
+- **備份開關**（預設關）：替換前把原檔複製到 `__backup__/`，可反悔。
+- **檔案驗證**：壓縮完成後自動比對開始/結束的檔案數量；若有檔案消失，會列出缺少的檔案，按 **OK** 刪除備份、按 **KEEP** 保留備份（方便還原）。
 - **過濾**：可勾選「只處理圖片 / 只處理影片」，或用副檔名過濾（如 `.png,.jpg,.webp`）。
 - **Test levels 按鈕**：挑一個檔案，一次跑多種壓縮等級，log 出每種的大小與縮減百分比，方便你挑「夠用又夠小」的參數。
 - **進度與統計**：即時進度列 + 速度 + 預估剩餘時間；完成後顯示「成功 / 跳過 / 取消 / 失敗」與「節省空間」，並依格式分組統計（例：`177 PNGs 壓縮`、`120 MOVs 壓縮並轉換為 MP4`）。
@@ -120,7 +123,7 @@ media_compressor/
 │       ├── settings_panel.py# 設定表單
 │       ├── file_table.py    # 檔案清單（狀態色碼）
 │       └── log_view.py      # 即時 log
-└── tests/                   # 69 個測試（offscreen PySide6）
+└── tests/                   # 134 個測試（offscreen PySide6）
 ```
 
 **設計重點**
@@ -140,7 +143,7 @@ media_compressor/
 QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q
 ```
 
-69 個測試涵蓋：掃描、ffmpeg 指令組建、影片/圖片壓縮、備份、原子替換、pipeline（成功/失敗/取消/統計）、GUI（offscreen）。
+134 個測試涵蓋：掃描、ffmpeg 指令組建、影片/圖片壓縮、備份、原子替換（含 Windows 大小寫同檔情境）、pipeline（成功/失敗/取消/統計/自訂檔名/檔案驗證）、any-to-any 轉換矩陣（影片 3x3 + 圖片 2x2）、GUI（offscreen）。
 
 ---
 

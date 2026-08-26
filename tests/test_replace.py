@@ -215,6 +215,54 @@ def test_same_file_rename_failure_no_change(tmp_path, windows_normcase):
     assert not tmp.exists()
 
 
+# -- custom output name (new_name) -------------------------------------------
+
+def test_new_name_custom(tmp_path):
+    """new_name moves the file to an arbitrary name in the same dir."""
+    dest, tmp = _make_pair(tmp_path, "photo.png")
+
+    result = replace_inplace(tmp, dest, new_name="my_photo_final.jpg")
+
+    assert result == tmp_path / "my_photo_final.jpg"
+    assert (tmp_path / "my_photo_final.jpg").read_text() == "COMPRESSED"
+    assert not dest.exists()
+    assert not tmp.exists()
+
+
+def test_new_name_same_as_dest(tmp_path):
+    """Template producing the original name: same-file branch, no unlink."""
+    dest, tmp = _make_pair(tmp_path, "video.mp4")
+
+    result = replace_inplace(tmp, dest, new_name="video.mp4")
+
+    assert result == dest
+    assert dest.exists(), "compressed file was deleted"
+    assert dest.read_text() == "COMPRESSED"
+
+
+def test_new_name_case_only_windows_sim(tmp_path, windows_normcase):
+    """new_name differing only by case on Windows: same file, must survive."""
+    dest, tmp = _make_pair(tmp_path, "CLIP.MP4")
+
+    result = replace_inplace(tmp, dest, new_name="clip.mp4")
+
+    assert (tmp_path / "clip.mp4").exists()
+    assert (tmp_path / "clip.mp4").read_text() == "COMPRESSED"
+    assert not (tmp_path / "CLIP.MP4").exists()
+
+
+def test_new_name_wins_over_new_ext(tmp_path):
+    """When both are given, new_name takes precedence."""
+    dest, tmp = _make_pair(tmp_path, "video.mp4")
+
+    result = replace_inplace(tmp, dest, new_ext=".mkv", new_name="renamed.webm")
+
+    assert result == tmp_path / "renamed.webm"
+    assert (tmp_path / "renamed.webm").read_text() == "COMPRESSED"
+    assert not dest.exists()
+    assert not (tmp_path / "video.mkv").exists()
+
+
 # -- _is_same_file helper ----------------------------------------------------
 
 def test_is_same_file_exact(tmp_path):

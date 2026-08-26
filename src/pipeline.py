@@ -1,6 +1,7 @@
 """Pipeline: parallel video/image compression orchestration."""
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from collections import Counter
@@ -14,6 +15,8 @@ from .image_worker import compress_image
 from .models import FileItem, QUALITY_PRESETS, Settings
 from .replace import replace_inplace
 from .video_worker import compress_video
+
+_BACKUP_DIR = "__backup__"
 
 # Default CRF for CPU encoders not covered by QUALITY_PRESETS.
 _DEFAULT_CRF = {"libx264": 23, "libx265": 24, "libsvtav1": 30}
@@ -70,7 +73,14 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         """Shared post-compress: backup, replace, stats, log."""
         if settings.backup:
             backup_file(item.path)
-        new_path = replace_inplace(tmp_path, item.path, new_ext)
+        # Custom output name from the template ({stem} / {ext} placeholders);
+        # empty template keeps the default naming (stem + new extension).
+        new_name = None
+        if settings.output_template:
+            out_ext = (new_ext or item.path.suffix).lstrip(".")
+            new_name = settings.output_template.format(
+                stem=item.path.stem, ext=out_ext)
+        new_path = replace_inplace(tmp_path, item.path, new_ext, new_name)
 
         # Record savings (keyed by the source extension)
         saved = orig_size - new_size
@@ -114,6 +124,8 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         codec_key = settings.video_codec.replace("_nvenc", "")
         crf = QUALITY_PRESETS[settings.quality].get(
             codec_key, _DEFAULT_CRF.get(settings.video_codec, 23))
+        if settings.custom_crf_enabled:
+            crf = settings.custom_crf
 
         new_ext = None if settings.container == "keep" else "." + settings.container
         tmp_path = item.path.parent / (
@@ -134,7 +146,10 @@ def run_pipeline(items: list[FileItem], settings: Settings,
 
         compress_video(item.path, tmp_path, ffmpeg_path, settings.video_codec,
                        settings.container, crf, audio_codec,
-                       mode=mode, target_bitrate_k=target_bitrate_k)
+                       mode=mode, target_bitrate_k=target_bitrate_k,
+                       preset=settings.encoder_preset,
+                       audio_bitrate=settings.audio_bitrate,
+                       max_height=settings.max_height)
 
         # skip_larger check
         new_size = tmp_path.stat().st_size
@@ -230,3 +245,30 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         "saved_by_ext": saved_by_ext_list,
         "elapsed": elapsed,
     }
+
+
+def verify_files(items: list[FileItem]) -> dict:
+    """Verify that every item's final file exists on disk.
+
+    Called after the pipeline finishes: the start count is the number of
+    items, the end count is how many of their final files (item.path is
+    updated to the post-replacement name for done items) still exist.
+    Returns {"start": N, "end": M, "missing": [path, ...]}.
+    """
+    start = len(items)
+    missing = [str(i.path) for i in items if not i.path.exists()]
+    return {"start": start, "end": start - len(missing), "missing": missing}
+
+
+def delete_backups(items: list[FileItem]) -> list[Path]:
+    """Delete the __backup__ directories next to the given files.
+
+    Returns the directories that were actually deleted.
+    """
+    dirs = {i.path.parent / _BACKUP_DIR for i in items}
+    deleted: list[Path] = []
+    for d in sorted(dirs):
+        if d.is_dir():
+            shutil.rmtree(d)
+            deleted.append(d)
+    return deleted

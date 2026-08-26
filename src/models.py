@@ -33,15 +33,21 @@ class Settings:
     mode: str = "crf"  # "crf" / "bitrate" / "percent"
     target_bitrate: int = 8  # Mbps (bitrate mode)
     target_percent: int = 50  # % of original (percent mode)
+    custom_crf_enabled: bool = False  # use custom_crf instead of the preset
+    custom_crf: int = 23  # CRF value when custom_crf_enabled
+    encoder_preset: str = "medium"  # x264/x265 speed preset (CPU codecs)
+    audio_bitrate: int = 192  # kbps when audio must be re-encoded
+    max_height: int = 0  # 0 = no limit; else scale down to this height
     image_out: str = "keep"  # "keep" / "png" / "jpg"
     image_quality: int = 95
     png_lossy: int = 0  # 0 = lossless; 1-9 = quantize (lossy)
+    output_template: str = ""  # e.g. "{stem}_compressed.{ext}"; "" = keep name
     video_workers: int = 3
     image_workers: int = 16
-    backup: bool = True
+    backup: bool = False  # 預設不備份
     recursive: bool = True
     skip_larger: bool = True  # 壓縮結果不比原檔小就跳過替換
-    remove_metadata: bool = True  # 圖片移除 EXIF/XMP 等 metadata
+    remove_metadata: bool = False  # 預設不移除圖片 metadata
     include_video: bool = True  # 跳過影片
     include_image: bool = True  # 跳過圖片
     ext_filter: str = ""  # 副檔名過濾，逗號分隔（如 ".png,.jpg"），空 = 全部

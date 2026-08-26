@@ -32,5 +32,11 @@ def test_settings_defaults():
     s = Settings()
     assert s.video_workers == 3
     assert s.image_workers == 16
-    assert s.backup is True
+    assert s.backup is False  # 預設不備份
+    assert s.remove_metadata is False  # 預設不移除 metadata
     assert s.quality == "balanced"
+    assert s.output_template == ""
+    assert s.custom_crf_enabled is False
+    assert s.encoder_preset == "medium"
+    assert s.audio_bitrate == 192
+    assert s.max_height == 0
