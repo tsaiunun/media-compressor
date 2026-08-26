@@ -33,6 +33,8 @@ def test_build_video_cmd_nvenc_h264():
     assert "-cq" in cmd and "23" in cmd
     assert "-c:a" in cmd and "copy" in cmd
     assert "-movflags" in cmd and "+faststart" in cmd
+    # NVENC: CUDA hwaccel decode is used.
+    assert "-hwaccel" in cmd and "cuda" in cmd
 
 
 def test_build_video_cmd_x264():
@@ -43,6 +45,8 @@ def test_build_video_cmd_x264():
     assert "libx264" in cmd
     assert "-crf" in cmd and "23" in cmd
     assert "-cq" not in cmd
+    # CPU codec: no CUDA hwaccel (must work without a free GPU).
+    assert "-hwaccel" not in cmd
 
 
 def test_build_video_cmd_audio_reencode():

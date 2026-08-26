@@ -70,9 +70,9 @@ def run_pipeline(items: list[FileItem], settings: Settings,
         """Shared post-compress: backup, replace, stats, log."""
         if settings.backup:
             backup_file(item.path)
-        replace_inplace(tmp_path, item.path, new_ext)
+        new_path = replace_inplace(tmp_path, item.path, new_ext)
 
-        # Record savings
+        # Record savings (keyed by the source extension)
         saved = orig_size - new_size
         ext = item.path.suffix.lstrip(".").upper()
         with lock:
@@ -87,6 +87,10 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             action = f"壓縮並轉換為 {new_ext.lstrip('.').upper()}"
         _record_stat(item, action)
 
+        # Point the item at the file that now exists on disk (the name
+        # may have changed, e.g. photo.png -> photo.jpg).
+        item.path = new_path
+        item.size = new_size
         item.status = "done"
         log_cb(f"OK: {item.path.name} (saved {_fmt_size(saved)})")
         _tick()

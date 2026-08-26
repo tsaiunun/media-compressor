@@ -86,11 +86,13 @@ def build_video_cmd(
     mode: "crf" (quality-based) or "bitrate" (target bitrate).
     target_bitrate_k: target video bitrate in kbps (only for bitrate mode).
     """
-    cmd = [
-        "ffmpeg", "-y",
-        "-hwaccel", "cuda", "-hwaccel_output_format", "cuda",
-        "-i", str(input),
-    ]
+    cmd = ["ffmpeg", "-y"]
+    # CUDA hwaccel decode only for NVENC codecs: CPU codecs must work on
+    # machines without a free/available GPU (forcing -hwaccel cuda makes
+    # ffmpeg fail with CUDA_ERROR_OUT_OF_MEMORY when the GPU is busy).
+    if codec in _NVENC:
+        cmd += ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+    cmd += ["-i", str(input)]
 
     # Video encoder.
     if mode == "bitrate" and target_bitrate_k is not None:
