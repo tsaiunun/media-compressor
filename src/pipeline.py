@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .backup import backup_file
+from .cancel import CancelledError
 from .ffmpeg_util import find_ffmpeg, probe
 from .image_worker import compress_image
 from .models import FileItem, QUALITY_PRESETS, Settings
@@ -41,12 +42,20 @@ def run_pipeline(items: list[FileItem], settings: Settings,
     """Compress all items in parallel; return success/failure summary + stats.
 
     - current_cb(name): called when a file starts processing (for GUI status).
-    - cancel_event: when set, remaining files are marked "cancelled" and the
-      pipeline stops as soon as in-flight files finish.
+    - cancel_event: when set, the in-flight ffmpeg process is killed
+      immediately (forceful cancel) and all remaining files are marked
+      "cancelled" without waiting.
+    - Items whose kind is not "video"/"image" (e.g. desktop.ini) are never
+      processed and are excluded from the progress total, so the progress
+      bar can no longer stall at N-1/N.
     """
     video_items = [i for i in items if i.kind == "video"]
     image_items = [i for i in items if i.kind == "image"]
-    total = len(items)
+    for i in items:
+        if i.kind not in ("video", "image"):
+            i.status = "skipped"
+            log_cb(f"SKIP: {i.path.name} (non-media file)")
+    total = len(video_items) + len(image_items)
 
     lock = threading.Lock()
     state = {"done": 0, "saved_bytes": 0}
@@ -149,7 +158,8 @@ def run_pipeline(items: list[FileItem], settings: Settings,
                        mode=mode, target_bitrate_k=target_bitrate_k,
                        preset=settings.encoder_preset,
                        audio_bitrate=settings.audio_bitrate,
-                       max_height=settings.max_height)
+                       max_height=settings.max_height,
+                       cancel_event=cancel_event)
 
         # skip_larger check
         new_size = tmp_path.stat().st_size
@@ -202,6 +212,12 @@ def run_pipeline(items: list[FileItem], settings: Settings,
     def _safe(fn, item: FileItem) -> None:
         try:
             fn(item)
+        except CancelledError:
+            # Forceful cancel: ffmpeg was killed mid-file. The original file
+            # is untouched; count it as cancelled, not failed.
+            item.status = "cancelled"
+            log_cb(f"CANCELLED: {item.path.name} (interrupted)")
+            _tick()
         except Exception as e:
             item.status = "failed"
             log_cb(f"FAIL: {item.path.name} — {e}")
@@ -216,9 +232,12 @@ def run_pipeline(items: list[FileItem], settings: Settings,
             f.result()
     elapsed = time.monotonic() - start
 
-    failed_items = [i for i in items if i.status == "failed"]
-    skipped_items = [i for i in items if i.status == "skipped"]
-    cancelled_items = [i for i in items if i.status == "cancelled"]
+    # Summary counts cover media files only (the progress total); non-media
+    # files are reported in the log, not in the numbers.
+    media_items = video_items + image_items
+    failed_items = [i for i in media_items if i.status == "failed"]
+    skipped_items = [i for i in media_items if i.status == "skipped"]
+    cancelled_items = [i for i in media_items if i.status == "cancelled"]
 
     # Build stats list: [(ext, action, count), ...] sorted by count desc
     stats = [

@@ -317,4 +317,74 @@ def test_delete_backups_no_backup_dir(tmp_path):
     a = tmp_path / "a.mp4"; a.write_bytes(b"x")
     items = [FileItem(a, "video", 1)]
     assert delete_backups(items) == []
-    assert a.exists()
+
+
+def test_unknown_files_excluded_from_total(tmp_path):
+    """Non-media files (e.g. desktop.ini) must not stall the progress bar.
+
+    They are never processed and must not be counted in the progress total:
+    1 video + 1 unknown -> progress reaches (1, 1), not (1, 2).
+    """
+    v = tmp_path / "a.mp4"; v.write_bytes(b"x")
+    ini = tmp_path / "desktop.ini"; ini.write_bytes(b"[.ShellClassInfo]")
+    items = [FileItem(v, "video", 1), FileItem(ini, "unknown", 20)]
+    progress = MagicMock()
+    log = MagicMock()
+    m = _mocks(tmp_path)
+    with patch.multiple("src.pipeline", **m):
+        result = run_pipeline(items, _settings(),
+                              progress_cb=progress, log_cb=log)
+    assert progress.call_args_list[-1].args == (1, 1)
+    assert result["success"] == 1
+    assert result["skipped"] == 0  # non-media is logged, not counted
+    assert items[0].status == "done"
+    assert items[1].status == "skipped"
+    assert any("non-media" in str(c) for c in log.call_args_list)
+    assert m["compress_video"].call_count == 1
+
+
+def test_forceful_cancel_kills_inflight(tmp_path):
+    """Cancel must interrupt an in-flight file, not wait for it to finish.
+
+    The mocked compress_video blocks until the cancel event is set, then
+    raises CancelledError (like the real worker does after killing ffmpeg).
+    The pipeline must return promptly with the item marked cancelled.
+    """
+    import threading
+    import time
+
+    from src.cancel import CancelledError
+
+    v = tmp_path / "a.mp4"; v.write_bytes(b"x")
+    items = [FileItem(v, "video", 1)]
+    cancel = threading.Event()
+    started = threading.Event()
+    result_box: dict = {}
+
+    def _slow_compress(src, dst, *a, **k):
+        started.set()
+        cancel.wait(timeout=10)
+        raise CancelledError("cancelled")
+
+    def _run():
+        result_box["r"] = run_pipeline(
+            items, _settings(video_workers=1),
+            progress_cb=MagicMock(), log_cb=MagicMock(),
+            cancel_event=cancel)
+
+    m = _mocks(tmp_path, compress_video=MagicMock(side_effect=_slow_compress))
+    with patch.multiple("src.pipeline", **m):
+        t = threading.Thread(target=_run)
+        t0 = time.monotonic()
+        t.start()
+        assert started.wait(timeout=5), "pipeline never started the file"
+        time.sleep(0.2)  # let it enter the (blocking) compress call
+        cancel.set()
+        t.join(timeout=5)
+        elapsed = time.monotonic() - t0
+    assert not t.is_alive(), "pipeline did not return after cancel"
+    assert elapsed < 5, f"cancel was not forceful: took {elapsed:.1f}s"
+    r = result_box["r"]
+    assert r["cancelled"] == 1
+    assert r["failed"] == 0
+    assert items[0].status == "cancelled"

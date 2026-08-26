@@ -28,7 +28,9 @@
 - **過濾**：可勾選「只處理圖片 / 只處理影片」，或用副檔名過濾（如 `.png,.jpg,.webp`）。
 - **Test levels 按鈕**：挑一個檔案，一次跑多種壓縮等級，log 出每種的大小與縮減百分比，方便你挑「夠用又夠小」的參數。
 - **進度與統計**：即時進度列 + 速度 + 預估剩餘時間；完成後顯示「成功 / 跳過 / 取消 / 失敗」與「節省空間」，並依格式分組統計（例：`177 PNGs 壓縮`、`120 MOVs 壓縮並轉換為 MP4`）。
-- **取消**：跑一半可按 Cancel 停下來（進行中的檔案會先完成）。
+- **強硬取消**：按 Cancel 會**立即終止進行中的 ffmpeg 程序**（不是等它跑完），排隊中的檔案直接標記為取消——卡在奇怪檔案（例如被鎖定的系統檔）上也能馬上停下來。
+- **非媒體檔自動跳過**：拖進來的資料夾裡混了 `desktop.ini` 之類的非媒體檔，會自動跳過並寫進 log，不會卡住進度條（進度只計算媒體檔）。
+- **UI 永遠看得見按鈕**：設定面板可捲動、底部操作列（Compress / Test levels / Cancel / 進度列）固定高度、狀態列在視窗最底部——不管設定多長，按鈕都不會消失。
 
 ---
 
@@ -111,19 +113,20 @@ media_compressor/
 │   ├── app.py               # QApplication 單例
 │   ├── models.py            # FileItem / Settings / QUALITY_PRESETS / 副檔名集合
 │   ├── scanner.py           # 遞迴掃描 + 分類（排除 __backup__ / __test_output__）
-│   ├── ffmpeg_util.py       # find_ffmpeg / probe / build_video_cmd
-│   ├── video_worker.py      # ffmpeg 轉碼（NVENC/CPU，CRF/bitrate/percent）
+│   ├── ffmpeg_util.py       # find_ffmpeg / probe（含 timeout）/ build_video_cmd
+│   ├── video_worker.py      # ffmpeg 轉碼（NVENC/CPU，CRF/bitrate/percent，可中斷）
 │   ├── image_worker.py      # Pillow 壓縮（JPG/PNG/WebP + metadata + PNG 有損量化）
 │   ├── backup.py            # 原檔備份到 __backup__/
 │   ├── replace.py           # 原子替換（os.replace，容器改變時換副檔名）
-│   ├── pipeline.py          # 雙並行池（影片/圖片）+ 進度/統計/取消
+│   ├── cancel.py            # CancelledError + 取消事件（強硬取消）
+│   ├── pipeline.py          # 雙並行池（影片/圖片）+ 進度/統計/強硬取消
 │   ├── test_worker.py       # Test levels：多等級壓縮比較
 │   └── gui/
 │       ├── main_window.py   # 主視窗 + 拖放 + 工作執行緒
 │       ├── settings_panel.py# 設定表單
 │       ├── file_table.py    # 檔案清單（狀態色碼）
 │       └── log_view.py      # 即時 log
-└── tests/                   # 134 個測試（offscreen PySide6）
+└── tests/                   # 146 個測試（offscreen PySide6）
 ```
 
 **設計重點**
@@ -143,7 +146,7 @@ media_compressor/
 QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q
 ```
 
-134 個測試涵蓋：掃描、ffmpeg 指令組建、影片/圖片壓縮、備份、原子替換（含 Windows 大小寫同檔情境）、pipeline（成功/失敗/取消/統計/自訂檔名/檔案驗證）、any-to-any 轉換矩陣（影片 3x3 + 圖片 2x2）、GUI（offscreen）。
+146 個測試涵蓋：掃描、ffmpeg 指令組建、影片/圖片壓縮、備份、原子替換（含 Windows 大小寫同檔情境）、pipeline（成功/失敗/強硬取消/非媒體檔跳過/統計/自訂檔名/檔案驗證）、any-to-any 轉換矩陣（影片 3x3 + 圖片 2x2）、強硬取消（含真實 ffmpeg 中斷整合測試）、ffprobe 逾時、GUI（offscreen，含按鈕可見性回歸測試）。
 
 ---
 

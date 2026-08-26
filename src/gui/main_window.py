@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QVBoxLayout,
 )
@@ -159,51 +160,83 @@ class MainWindow(QMainWindow):
         central = QFrame()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
-        # 1. Drop area.
+        # 1. Drop area (compact, fixed height so it never grows).
         self.drop_area = DropArea()
         self.drop_area.files_dropped.connect(self._on_files_loaded)
+        self.drop_area.setFixedHeight(44)
         layout.addWidget(self.drop_area)
 
-        # 2. Splitter: file table | settings.
+        # 2. Main area: file table | scrollable settings.
+        # The settings form is tall (20+ rows); putting it in a scroll area
+        # keeps its minimum height small, so the controls below can never be
+        # pushed off-screen (the old fixed layout did exactly that).
         self.file_table = FileTable()
         self.settings_panel = SettingsPanel()
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(self.file_table)
-        splitter.addWidget(self.settings_panel)
-        layout.addWidget(splitter, stretch=1)
+        self.settings_scroll = QScrollArea()
+        self.settings_scroll.setWidgetResizable(True)
+        self.settings_scroll.setWidget(self.settings_panel)
+        self.settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.settings_scroll.setMinimumWidth(280)
 
-        # 3. Bottom: progress bar, status, buttons, log.
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setValue(0)
-        layout.addWidget(self.progress_bar)
+        h_splitter = QSplitter(Qt.Horizontal)
+        h_splitter.addWidget(self.file_table)
+        h_splitter.addWidget(self.settings_scroll)
+        h_splitter.setStretchFactor(0, 3)
+        h_splitter.setStretchFactor(1, 2)
 
-        self.status_label = QLabel("")
-        self.status_label.setStyleSheet("color: #888;")
-        layout.addWidget(self.status_label)
+        # 3. Log view (resizable via the vertical splitter).
+        self.log_view = LogView()
+        self.log_view.setMinimumHeight(60)
+
+        v_splitter = QSplitter(Qt.Vertical)
+        v_splitter.addWidget(h_splitter)
+        v_splitter.addWidget(self.log_view)
+        v_splitter.setStretchFactor(0, 1)
+        v_splitter.setStretchFactor(1, 0)
+        v_splitter.setSizes([440, 140])
+        layout.addWidget(v_splitter, 1)
+
+        # 4. Action bar: fixed height, always visible. Buttons + progress
+        # bar share one row so they can never be squashed by the content
+        # above (the old layout let the settings form push them off-screen).
+        action_bar = QFrame()
+        action_bar.setFixedHeight(48)
+        bar = QHBoxLayout(action_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
 
         self.compress_button = QPushButton("Compress")
         self.compress_button.setEnabled(False)
+        self.compress_button.setMinimumWidth(110)
         self.compress_button.clicked.connect(self._on_compress)
-
-        self.cancel_button = QPushButton("Cancel")
-        self.cancel_button.setEnabled(False)
-        self.cancel_button.clicked.connect(self._on_cancel)
 
         self.test_button = QPushButton("Test levels")
         self.test_button.setEnabled(False)
+        self.test_button.setMinimumWidth(110)
         self.test_button.setToolTip("Compress selected file at multiple quality levels for comparison")
         self.test_button.clicked.connect(self._on_test)
 
-        btn_row = QHBoxLayout()
-        btn_row.addWidget(self.compress_button, 1)
-        btn_row.addWidget(self.cancel_button, 1)
-        btn_row.addWidget(self.test_button, 1)
-        layout.addLayout(btn_row)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setMinimumWidth(90)
+        self.cancel_button.clicked.connect(self._on_cancel)
 
-        self.log_view = LogView()
-        self.log_view.setMaximumHeight(150)
-        layout.addWidget(self.log_view)
+        bar.addWidget(self.compress_button)
+        bar.addWidget(self.test_button)
+        bar.addWidget(self.cancel_button)
+        bar.addStretch(1)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFixedWidth(220)
+        bar.addWidget(self.progress_bar)
+        layout.addWidget(action_bar)
+
+        # 5. Status bar (built-in, always at the bottom of the window).
+        self.statusBar().showMessage("Ready")
+        self.setMinimumSize(760, 480)
 
     # -- slots ----------------------------------------------------------
 
@@ -245,7 +278,7 @@ class MainWindow(QMainWindow):
         self.test_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.progress_bar.setValue(0)
-        self.status_label.setText("準備中…")
+        self.statusBar().showMessage("準備中…")
         self._worker = _WorkerThread(items, settings, self._cancel_event, self)
         self._worker.progress_signal.connect(self._on_progress)
         self._worker.log_signal.connect(self.log_view.append_log)
@@ -258,10 +291,12 @@ class MainWindow(QMainWindow):
         if self._cancel_event is not None:
             self._cancel_event.set()
             self.cancel_button.setEnabled(False)
-            self.status_label.setText("取消中… (等待進行中的檔案完成)")
+            # Forceful: the in-flight ffmpeg process is killed immediately,
+            # pending files are marked cancelled without waiting.
+            self.statusBar().showMessage("取消中… (立即終止進行中的工作)")
 
     def _on_current(self, name: str) -> None:
-        self.status_label.setText(f"處理中: {name}")
+        self.statusBar().showMessage(f"處理中: {name}")
 
     def _on_progress(self, done: int, total: int) -> None:
         self.progress_bar.setMaximum(total)
@@ -270,7 +305,7 @@ class MainWindow(QMainWindow):
         if done > 0:
             speed = done / elapsed if elapsed > 0 else 0
             remaining = (total - done) / speed if speed > 0 else 0
-            self.status_label.setText(
+            self.statusBar().showMessage(
                 f"{done}/{total}  ({done * 100 // total}%)  "
                 f"{speed:.1f} 檔/秒  剩餘約 {remaining:.0f} 秒"
             )

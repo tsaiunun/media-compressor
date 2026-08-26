@@ -166,3 +166,12 @@ def test_probe_failure_raises():
                     return_value=_fake_run(b"", returncode=1, stderr=b"boom")):
         with pytest.raises(RuntimeError):
             probe(Path("bad.mp4"))
+
+
+def test_probe_timeout_raises():
+    """A hung ffprobe must fail the file (RuntimeError), not hang the run."""
+    import subprocess as sp
+    with mock.patch("src.ffmpeg_util.subprocess.run",
+                    side_effect=sp.TimeoutExpired(cmd="ffprobe", timeout=1)):
+        with pytest.raises(RuntimeError, match="timed out"):
+            probe(Path("stuck.mp4"), timeout=1)

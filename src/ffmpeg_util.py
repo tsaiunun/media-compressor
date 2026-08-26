@@ -31,12 +31,13 @@ def find_ffmpeg() -> str | None:
     return shutil.which("ffmpeg")
 
 
-def probe(path: Path) -> dict:
+def probe(path: Path, timeout: int = 120) -> dict:
     """Probe a media file and return its audio/video codec names.
 
     Returns a dict with keys "audio_codec" and "video_codec" (each a codec
     name string or None when no such stream exists). Raises RuntimeError if
-    ffprobe fails.
+    ffprobe fails or hangs past ``timeout`` seconds (a stuck ffprobe must
+    fail the file, not the whole run).
     """
     cmd = [
         "ffprobe", "-v", "quiet",
@@ -45,7 +46,10 @@ def probe(path: Path) -> dict:
     ]
     # bytes + explicit UTF-8 decode: ffprobe emits UTF-8 JSON, but on
     # Traditional-Chinese Windows text=True would use cp950 and crash.
-    result = subprocess.run(cmd, capture_output=True)
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"ffprobe timed out for {path} after {timeout}s")
     if result.returncode != 0:
         raise RuntimeError(
             f"ffprobe failed for {path}: "
